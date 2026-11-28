@@ -38,7 +38,16 @@
    "kind": "text",
    "text": "RL+43,911",
    "status": "Provisional",
-   "note": "lift pit RL; base of walls (Zahoor's sheet pit lift 1.25 agrees within 6 mm)"
+   "note": "lift pit RL; base of walls (Zahoor's sheet pit lift 1.25 agrees within 6 mm)",
+   "look": [
+    "A1101",
+    "A1001",
+    "S2.01",
+    "S2.11"
+   ],
+   "keywords": [
+    "LIFT PIT"
+   ]
   },
   "rl_gf": {
    "value": 45.155,
@@ -102,7 +111,17 @@
    "sheet": "OPERATOR",
    "kind": "operator",
    "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': lift door 1.20 wide; A1001 shows '1,050 OPENING'",
-   "status": "Unresolved"
+   "status": "Unresolved",
+   "look": [
+    "A1001",
+    "S4.01",
+    "S4.10"
+   ],
+   "keywords": [
+    "LIFT DOOR",
+    "LIFT DETAILS",
+    "LIFT CORE"
+   ]
   },
   "door_h": {
    "value": 2.2,
@@ -110,21 +129,47 @@
    "sheet": "OPERATOR",
    "kind": "operator",
    "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': lift door 2.20 high; A1001 shows '2,205 OPENING'",
-   "status": "Unresolved"
+   "status": "Unresolved",
+   "look": [
+    "A1001",
+    "S4.01",
+    "S4.10"
+   ],
+   "keywords": [
+    "LIFT DOOR",
+    "LIFT DETAILS",
+    "LIFT CORE"
+   ]
   },
   "grade_low": {
    "value": 0,
    "unit": "N50",
    "sheet": "S4.01",
    "kind": "operator_confirmed",
-   "note": "'N50 UNO' footing to Level 2 (stroked text, read visually); confirmed by Zahoor's takeoff sheet"
+   "note": "'N50 UNO' footing to Level 2 (stroked text, read visually); confirmed by Zahoor's takeoff sheet",
+   "look": [
+    "S4.01",
+    "S0.01"
+   ],
+   "keywords": [
+    "CONCRETE NOTES",
+    "WALL ELEVATIONS"
+   ]
   },
   "grade_high": {
    "value": 0,
    "unit": "N40",
    "sheet": "S4.01",
    "kind": "operator_confirmed",
-   "note": "'N40 UNO' Level 2 to roof (stroked text, read visually); confirmed by Zahoor's takeoff sheet"
+   "note": "'N40 UNO' Level 2 to roof (stroked text, read visually); confirmed by Zahoor's takeoff sheet",
+   "look": [
+    "S4.01",
+    "S0.01"
+   ],
+   "keywords": [
+    "CONCRETE NOTES",
+    "WALL ELEVATIONS"
+   ]
   },
   "slab_gf": {
    "value": 0.2,
@@ -132,49 +177,100 @@
    "sheet": "OPERATOR",
    "kind": "operator",
    "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': bar lengths use 0.20 GF slab; but pit lift uses full 1.25 with no deduction",
-   "status": "Unresolved"
+   "status": "Unresolved",
+   "look": [
+    "S6.01",
+    "S8.01",
+    "A0301"
+   ],
+   "keywords": [
+    "GROUND FLOOR SLAB",
+    "SLAB ON GROUND"
+   ]
   },
   "slab_l1": {
    "value": 0.6,
    "unit": "m",
    "sheet": "S6.02",
    "kind": "operator_confirmed",
-   "note": "'600' slab tag beside core; general note says 500 U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
+   "note": "'600' slab tag beside core; general note says 500 U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+   "look": [
+    "S6.02",
+    "A0301"
+   ],
+   "keywords": [
+    "SLAB SECTIONS"
+   ]
   },
   "slab_l2": {
    "value": 0.23,
    "unit": "m",
    "sheet": "S6.03",
    "kind": "operator_confirmed",
-   "note": "note: internal slabs 230 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
+   "note": "note: internal slabs 230 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+   "look": [
+    "S6.03",
+    "A0301"
+   ],
+   "keywords": [
+    "SLAB SECTIONS"
+   ]
   },
   "slab_l3": {
    "value": 0.3,
    "unit": "m",
    "sheet": "S6.04",
    "kind": "operator_confirmed",
-   "note": "note: internal slabs 300 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
+   "note": "note: internal slabs 300 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+   "look": [
+    "S6.04",
+    "A0301"
+   ],
+   "keywords": [
+    "SLAB SECTIONS"
+   ]
   },
   "slab_l4": {
    "value": 0.25,
    "unit": "m",
    "sheet": "S6.05",
    "kind": "operator_confirmed",
-   "note": "note: internal slabs 250 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
+   "note": "note: internal slabs 250 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+   "look": [
+    "S6.05",
+    "A0301"
+   ],
+   "keywords": [
+    "SLAB SECTIONS"
+   ]
   },
   "slab_l5": {
    "value": 0.23,
    "unit": "m",
    "sheet": "S6.06",
    "kind": "operator_confirmed",
-   "note": "note: internal slabs 230 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
+   "note": "note: internal slabs 230 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+   "look": [
+    "S6.06",
+    "A0301"
+   ],
+   "keywords": [
+    "SLAB SECTIONS"
+   ]
   },
   "slab_rt": {
    "value": 0.25,
    "unit": "m",
    "sheet": "S6.07",
    "kind": "operator_confirmed",
-   "note": "note: internal slabs 250 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
+   "note": "note: internal slabs 250 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+   "look": [
+    "S6.07",
+    "A0301"
+   ],
+   "keywords": [
+    "SLAB SECTIONS"
+   ]
   },
   "lid_underside_above_roof": {
    "value": 0.58,
@@ -182,7 +278,16 @@
    "sheet": "A1001",
    "kind": "text",
    "text": "580",
-   "note": "lift section dimension chain above Roof FFL; Zahoor's sheet uses 0.60 scaled from S4.01 (20 mm difference)"
+   "note": "lift section dimension chain above Roof FFL; Zahoor's sheet uses 0.60 scaled from S4.01 (20 mm difference)",
+   "look": [
+    "A1001",
+    "S4.01",
+    "S6.08"
+   ],
+   "keywords": [
+    "LIFT",
+    "ROOF"
+   ]
   },
   "tail_cw2": {
    "value": 1.78,

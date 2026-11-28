@@ -43,7 +43,9 @@ qtm --db casula.sqlite questions trials/casula_lift_core.json   # list open ques
 qtm --db casula.sqlite review trials/casula_lift_core.json      # answer them one by one
 ```
 
-`review` shows each input it can't treat as Verified, with the reason and the drawing it came from.
+`questions` and `review` show each input it can't treat as Verified, with the reason, the drawing it came from,
+and the sheets to check (`see:`). Those are the sheets named in the trial file, then sheets whose title matches,
+then sheets whose PDF text mentions the topic.
 Press Enter to confirm the value, type a new value, or add a note after `#`.
 Answers are saved to `trials/<trial>.answers.json` with a timestamp, the old value and your note. They become Verified,
 and the report is regenerated.

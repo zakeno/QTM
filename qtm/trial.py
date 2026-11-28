@@ -16,7 +16,7 @@ import csv
 import json
 import operator
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
@@ -222,12 +222,53 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
 # ---------------------------------------------------------------- operator questions
 
 @dataclass
+class Hint:
+    drawing_number: str
+    title: str
+    reason: str
+
+
+@dataclass
 class Question:
     name: str
     value: float
     unit: str
     status: Status
     source: str
+    hints: list[Hint] = field(default_factory=list)
+
+
+def find_hints(con: sqlite3.Connection, look: list[str], keywords: list[str], limit: int = 8) -> list[Hint]:
+    """Sheets that may answer a question, best first:
+    1. sheets named in the trial file ("look"),
+    2. sheets whose title contains a keyword,
+    3. sheets whose real PDF text contains a keyword (most hits first).
+    Structural drawings draw their notes as lines, so (3) only sees architectural
+    text and title blocks; (1) and (2) cover the rest."""
+    out: dict[str, Hint] = {}
+
+    def title_of(num: str) -> str | None:
+        r = con.execute("SELECT title FROM sheets WHERE drawing_number = ?", (num,)).fetchone()
+        return r["title"] if r else None
+
+    for num in look:
+        t = title_of(num)
+        out[num] = Hint(num, t or "(not in the register)", "named for this question"
+                        + ("" if t else "; sheet not supplied"))
+    for kw in keywords:
+        for r in con.execute("SELECT drawing_number, title FROM sheets WHERE title LIKE ? AND drawing_number IS NOT NULL",
+                             (f"%{kw}%",)):
+            out.setdefault(r["drawing_number"], Hint(r["drawing_number"], r["title"], f"title mentions '{kw}'"))
+    text_hits: dict[str, tuple[int, str, str]] = {}
+    for kw in keywords:
+        for r in con.execute(
+                """SELECT s.drawing_number, s.title, COUNT(*) AS n FROM text_spans t JOIN sheets s ON s.id = t.sheet_id
+                   WHERE t.text LIKE ? AND s.drawing_number IS NOT NULL GROUP BY s.id""", (f"%{kw}%",)):
+            n, _, kws = text_hits.get(r["drawing_number"], (0, r["title"], ""))
+            text_hits[r["drawing_number"]] = (n + r["n"], r["title"], (kws + ", " if kws else "") + f"'{kw}'")
+    for num, (n, title, kws) in sorted(text_hits.items(), key=lambda x: -x[1][0]):
+        out.setdefault(num, Hint(num, title, f"text mentions {kws} ({n}x)"))
+    return list(out.values())[:limit]
 
 
 def questions(spec_path: str | Path, con: sqlite3.Connection) -> list[Question]:
@@ -235,7 +276,8 @@ def questions(spec_path: str | Path, con: sqlite3.Connection) -> list[Question]:
     spec = json.loads(Path(spec_path).read_text())
     values, _ = load_values(spec, con, load_answers(spec_path))
     order = {Status.UNRESOLVED: 0, Status.PROVISIONAL: 1}
-    qs = [Question(n, v.value, spec["values"][n]["unit"], v.status, v.source)
+    qs = [Question(n, v.value, spec["values"][n]["unit"], v.status, v.source,
+                   find_hints(con, spec["values"][n].get("look", []), spec["values"][n].get("keywords", [])))
           for n, v in values.items() if v.status is not Status.VERIFIED]
     return sorted(qs, key=lambda q: order[q.status])
 
@@ -262,6 +304,8 @@ def review(spec_path: str | Path, con: sqlite3.Connection, ask=input, say=print)
         say("")
         say(f"[{i}/{len(qs)}] {q.name} = {q.value:g} {q.unit}   ({q.status.value})")
         say(f"    why: {q.source}")
+        for h in q.hints:
+            say(f"    see: {h.drawing_number:7} {h.title}  [{h.reason}]")
         reply = ask("    > ").strip()
         text, _, note = reply.partition("#")
         text, note = text.strip(), note.strip()

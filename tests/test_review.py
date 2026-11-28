@@ -43,3 +43,17 @@ def test_review_skip_quit_and_bad_input(tmp_path):
     replies = iter(["abc", "q"])
     n = review(p, con, ask=lambda _: next(replies), say=lambda _: None)
     assert n == 0 and not answers_path(p).exists()
+
+
+def test_hints_named_then_title_then_text(tmp_path):
+    from helpers import stronghold_spans, write_rotated_sheet
+    from qtm.ingest import ingest
+    from qtm.trial import find_hints
+    con = store.connect(tmp_path / "h.sqlite")
+    a = tmp_path / "a.pdf"
+    write_rotated_sheet(a, stronghold_spans(number="S4.01", title=("WALL ELEVATIONS", "(LIFT CORE)")))
+    ingest(con, a, "structural")
+    hints = find_hints(con, ["S4.10"], ["LIFT CORE"])
+    assert [(h.drawing_number, h.reason.split(";")[0]) for h in hints] == [
+        ("S4.10", "named for this question"), ("S4.01", "title mentions 'LIFT CORE'")]
+    assert "not supplied" in hints[0].reason

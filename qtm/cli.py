@@ -84,7 +84,9 @@ def _cmd_questions(a: argparse.Namespace) -> int:
     if not qs:
         print("Nothing needs your decision. All inputs are Verified.")
     for q in qs:
-        print(f"{q.status.value:11} {q.name:26} {q.value:g} {q.unit}\n            {q.source}")
+        print(f"{q.status.value:11} {q.name:26} {q.value:g} {q.unit}\n            why: {q.source}")
+        for h in q.hints:
+            print(f"            see: {h.drawing_number:7} {h.title}  [{h.reason}]")
     return 0
 
 
