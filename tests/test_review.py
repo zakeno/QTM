@@ -1,0 +1,45 @@
+import json
+
+from qtm import store
+from qtm.status import Status
+from qtm.trial import answers_path, load_answers, load_values, questions, review
+
+SPEC = {"name": "t", "values": {
+    "a": {"value": 1.2, "unit": "m", "sheet": "S1", "kind": "vector", "note": "read by eye"},
+    "b": {"value": 0.2, "unit": "m", "sheet": "OP", "kind": "operator", "status": "Unresolved", "note": "conflict"},
+    "c": {"value": 3.0, "unit": "m", "sheet": "OP", "kind": "operator"}}}
+
+
+def setup(tmp_path):
+    p = tmp_path / "trial.json"
+    p.write_text(json.dumps(SPEC))
+    return p, store.connect(":memory:")
+
+
+def test_questions_lists_non_verified_unresolved_first(tmp_path):
+    p, con = setup(tmp_path)
+    qs = questions(p, con)
+    assert [(q.name, q.status) for q in qs] == [("b", Status.UNRESOLVED), ("a", Status.PROVISIONAL)]
+
+
+def test_review_records_answers_and_they_verify(tmp_path):
+    p, con = setup(tmp_path)
+    replies = iter(["1.05 # S4.10 detail", ""])     # change b, confirm a
+    out: list[str] = []
+    n = review(p, con, ask=lambda _: next(replies), say=out.append)
+    assert n == 2
+    ans = load_answers(p)
+    assert ans["b"]["value"] == 1.05 and ans["b"]["previous"] == 0.2 and ans["b"]["note"] == "S4.10 detail"
+    assert ans["a"]["value"] == 1.2
+    vals, excs = load_values(SPEC, con, ans)
+    assert vals["b"].value == 1.05 and vals["b"].status is Status.VERIFIED
+    assert "was 0.2" in vals["b"].source
+    assert excs == []
+    assert questions(p, con) == []
+
+
+def test_review_skip_quit_and_bad_input(tmp_path):
+    p, con = setup(tmp_path)
+    replies = iter(["abc", "q"])
+    n = review(p, con, ask=lambda _: next(replies), say=lambda _: None)
+    assert n == 0 and not answers_path(p).exists()

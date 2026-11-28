@@ -36,6 +36,18 @@ qtm --db casula.sqlite check-dim --sheet S6.02 --written 2500 --p1 678.92,733 --
     --source text --reference "A1001 200+2100+200"
 ```
 
+## What the program needs from you
+
+```bash
+qtm --db casula.sqlite questions trials/casula_lift_core.json   # list open questions
+qtm --db casula.sqlite review trials/casula_lift_core.json      # answer them one by one
+```
+
+`review` shows each input it can't treat as Verified, with the reason and the drawing it came from.
+Press Enter to confirm the value, type a new value, or add a note after `#`.
+Answers are saved to `trials/<trial>.answers.json` with a timestamp, the old value and your note. They become Verified,
+and the report is regenerated.
+
 ## Tests
 
 ```bash

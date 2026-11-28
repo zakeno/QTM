@@ -65,11 +65,29 @@ def _sheet_words(con: sqlite3.Connection, drawing: str, cache: dict) -> set[str]
     return cache[drawing]
 
 
-def load_values(spec: dict, con: sqlite3.Connection) -> tuple[dict[str, Value], list[QtmException]]:
+def answers_path(spec_path: str | Path) -> Path:
+    p = Path(spec_path)
+    return p.with_name(p.stem + ".answers.json")
+
+
+def load_answers(spec_path: str | Path) -> dict:
+    p = answers_path(spec_path)
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def load_values(spec: dict, con: sqlite3.Connection,
+                answers: dict | None = None) -> tuple[dict[str, Value], list[QtmException]]:
     values: dict[str, Value] = {}
     excs: list[QtmException] = []
     cache: dict = {}
+    answers = answers or {}
     for name, v in spec["values"].items():
+        if name in answers:
+            a = answers[name]
+            values[name] = Value(float(a["value"]), v["unit"], Status.VERIFIED,
+                                 f"operator answer {a['answered_at']}" + (f": {a['note']}" if a.get("note") else "")
+                                 + f" (was {v['value']} from {v['sheet']})")
+            continue
         src = f"{v['sheet']}: {v.get('note', '')}".strip(": ")
         if v["kind"] == "text":
             words = _sheet_words(con, v["sheet"], cache)
@@ -110,7 +128,7 @@ class TrialResult:
 
 def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResult], list[QtmException]]:
     spec = json.loads(Path(spec_path).read_text())
-    values, excs = load_values(spec, con)
+    values, excs = load_values(spec, con, load_answers(spec_path))
     thk = values["wall_thk"]
     pieces = [WallPiece(p["mark"], evaluate(p["length"], values), evaluate(p["thk"], values),
                         frozenset(p["lifts"]) if p.get("lifts") else None, p.get("part", "core"))
@@ -199,3 +217,68 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
     path = out_dir / "lift_core_concrete.md"
     path.write_text("\n".join(md))
     return path
+
+
+# ---------------------------------------------------------------- operator questions
+
+@dataclass
+class Question:
+    name: str
+    value: float
+    unit: str
+    status: Status
+    source: str
+
+
+def questions(spec_path: str | Path, con: sqlite3.Connection) -> list[Question]:
+    """Every input the program cannot treat as Verified, i.e. what it needs from the operator."""
+    spec = json.loads(Path(spec_path).read_text())
+    values, _ = load_values(spec, con, load_answers(spec_path))
+    order = {Status.UNRESOLVED: 0, Status.PROVISIONAL: 1}
+    qs = [Question(n, v.value, spec["values"][n]["unit"], v.status, v.source)
+          for n, v in values.items() if v.status is not Status.VERIFIED]
+    return sorted(qs, key=lambda q: order[q.status])
+
+
+def _now() -> str:
+    from datetime import datetime
+    return datetime.now().isoformat(timespec="minutes")
+
+
+def review(spec_path: str | Path, con: sqlite3.Connection, ask=input, say=print) -> int:
+    """Ask the operator each open question. Answers are saved after every reply
+    to <trial>.answers.json (kept beside the trial, so they are traceable and reusable).
+    Returns the number of answers recorded."""
+    qs = questions(spec_path, con)
+    if not qs:
+        say("Nothing needs your decision. All inputs are Verified.")
+        return 0
+    say(f"{len(qs)} input(s) need your decision.")
+    say("Press Enter to confirm the value shown, type a new value, 's' to skip or 'q' to stop.")
+    say("You can add a note after '#', e.g.  1.05 # per S4.10 lift door detail")
+    answers = load_answers(spec_path)
+    recorded = 0
+    for i, q in enumerate(qs, 1):
+        say("")
+        say(f"[{i}/{len(qs)}] {q.name} = {q.value:g} {q.unit}   ({q.status.value})")
+        say(f"    why: {q.source}")
+        reply = ask("    > ").strip()
+        text, _, note = reply.partition("#")
+        text, note = text.strip(), note.strip()
+        if text.lower() == "q":
+            break
+        if text.lower() == "s":
+            continue
+        if text == "":
+            value = q.value
+        else:
+            try:
+                value = float(text)
+            except ValueError:
+                say("    not a number; skipped")
+                continue
+        answers[q.name] = {"value": value, "previous": q.value, "note": note, "answered_at": _now()}
+        answers_path(spec_path).write_text(json.dumps(answers, indent=1))
+        recorded += 1
+        say(f"    recorded {q.name} = {value:g} {q.unit} (Verified)")
+    return recorded

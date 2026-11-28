@@ -78,6 +78,28 @@ def _cmd_trial(a: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_questions(a: argparse.Namespace) -> int:
+    from .trial import questions
+    qs = questions(a.spec, store.connect(a.db))
+    if not qs:
+        print("Nothing needs your decision. All inputs are Verified.")
+    for q in qs:
+        print(f"{q.status.value:11} {q.name:26} {q.value:g} {q.unit}\n            {q.source}")
+    return 0
+
+
+def _cmd_review(a: argparse.Namespace) -> int:
+    from .trial import review, run, write_reports
+    con = store.connect(a.db)
+    n = review(a.spec, con)
+    if n:
+        import json as _json
+        results, excs = run(a.spec, con)
+        path = write_reports(results, excs, a.out, _json.loads(open(a.spec).read())["name"])
+        print(f"\n{n} answer(s) saved. Report updated: {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="qtm")
     p.add_argument("--db", default="qtm.sqlite", help="project database (default qtm.sqlite)")
@@ -110,6 +132,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("spec")
     s.add_argument("--out", default="reports")
     s.set_defaults(fn=_cmd_trial)
+
+    s = sub.add_parser("questions", help="list what the trial needs from you")
+    s.add_argument("spec")
+    s.set_defaults(fn=_cmd_questions)
+
+    s = sub.add_parser("review", help="answer the trial's open questions one by one")
+    s.add_argument("spec")
+    s.add_argument("--out", default="reports")
+    s.set_defaults(fn=_cmd_review)
 
     a = p.parse_args(argv)
     return a.fn(a)
