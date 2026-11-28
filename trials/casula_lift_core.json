@@ -113,9 +113,11 @@
    "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': lift door 1.20 wide; A1001 shows '1,050 OPENING'",
    "status": "Unresolved",
    "look": [
-    "A1001",
     "S4.01",
-    "S4.10"
+    "S4.10",
+    "A1001",
+    "A1103",
+    "A1107"
    ],
    "keywords": [
     "LIFT DOOR",
@@ -131,9 +133,11 @@
    "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': lift door 2.20 high; A1001 shows '2,205 OPENING'",
    "status": "Unresolved",
    "look": [
-    "A1001",
     "S4.01",
-    "S4.10"
+    "S4.10",
+    "A1001",
+    "A1103",
+    "A1107"
    ],
    "keywords": [
     "LIFT DOOR",
@@ -552,5 +556,39 @@
    "L5": "S6.07",
    "RT-TOP": "S6.08"
   }
+ },
+ "measure_openings": {
+  "note": "Openings are drawn on the S4.01 wall elevations as boxes with an X. Level lines are matched to the A1001 RLs by their spacing.",
+  "sheet": "S4.01",
+  "walls": {
+   "CW1": [
+    350,
+    500
+   ],
+   "CW2": [
+    730,
+    880
+   ],
+   "CW3": [
+    1100,
+    1280
+   ],
+   "CW4": [
+    1480,
+    1650
+   ]
+  },
+  "level_line_min_length": 1500,
+  "y_max": 1100,
+  "levels": [
+   "rl_gf",
+   "rl_l1",
+   "rl_l2",
+   "rl_l3",
+   "rl_l4",
+   "rl_l5",
+   "rl_rt",
+   "rl_roof"
+  ]
  }
 }

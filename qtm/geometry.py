@@ -177,3 +177,70 @@ def measure_core(poly: Polygon, seed: tuple[float, float], max_thickness_pt: flo
         length = (x1 - x0) if horizontal else (y1 - y0)
         extras.append(Extra(face, length, g.area / length, (x0, y0, x1, y1)))
     return CoreMeasure((ix0, iy0, ix1, iy1), outer, t, poly.area, ring.area, extras)
+
+
+# ---------------------------------------------------------------- elevations
+
+@dataclass(frozen=True)
+class Box:
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    @property
+    def w(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def h(self) -> float:
+        return self.y1 - self.y0
+
+
+def level_lines(segments, min_length_pt: float, y_max: float | None = None) -> list[float]:
+    """y of long horizontal lines (level lines on an elevation), top to bottom, de-duplicated."""
+    ys = sorted({round(s.y0, 2) for s in segments
+                 if abs(s.y1 - s.y0) < 0.01 and abs(s.x1 - s.x0) >= min_length_pt
+                 and (y_max is None or s.y0 <= y_max)})
+    out: list[float] = []
+    for y in ys:
+        if not out or y - out[-1] > 0.5:
+            out.append(y)
+    return out
+
+
+def crossed_boxes(segments, min_size_pt: float = 5.0) -> list[Box]:
+    """Rectangles marked with an X (two diagonals over the same box): openings on elevations."""
+    seen: dict[tuple, list] = {}
+    for s in segments:
+        if abs(s.x1 - s.x0) < min_size_pt or abs(s.y1 - s.y0) < min_size_pt:
+            continue
+        key = (round(min(s.x0, s.x1), 1), round(min(s.y0, s.y1), 1), round(max(s.x0, s.x1), 1), round(max(s.y0, s.y1), 1))
+        rising = (s.x1 - s.x0) * (s.y1 - s.y0) < 0
+        seen.setdefault(key, []).append((rising, s))
+    out = []
+    for entries in seen.values():
+        if {r for r, _ in entries} == {True, False}:
+            s = entries[0][1]   # exact coordinates, not the rounded key
+            out.append(Box(min(s.x0, s.x1), min(s.y0, s.y1), max(s.x0, s.x1), max(s.y0, s.y1)))
+    return out
+
+
+def match_levels(line_ys: list[float], rls: list[tuple[str, float]], mm_per_pt: float,
+                 tol_mm: float = 30.0) -> dict[str, float] | None:
+    """Assign level names to level lines by matching their spacing to the written RLs.
+
+    rls: (name, RL in m) from bottom to top. Returns {name: y} for the unique
+    alignment where every level has a line within tol, else None."""
+    fits = []
+    for anchor in line_ys:                       # try each line as the lowest level
+        got: dict[str, float] = {}
+        for name, rl in rls:
+            want = anchor - (rl - rls[0][1]) * 1000 / mm_per_pt
+            near = min(line_ys, key=lambda y: abs(y - want))
+            if abs(near - want) * mm_per_pt > tol_mm:
+                break
+            got[name] = near
+        else:
+            fits.append(got)
+    return fits[0] if len(fits) == 1 else None

@@ -15,7 +15,7 @@ resolves anything uncertain.
 | `qtm/ingest.py` | Ingests a package and re-calibrates a sheet when a written-dimension check is added. |
 | `qtm/status.py` | Verified / Provisional / Unresolved. Only Verified results count in verified totals. |
 | `qtm/exception_register.py` | Records every conflict or gap. None is ever resolved silently. |
-| `qtm/geometry.py` | Finds the hatched wall fills around a shaft on a plan and measures them: inner size, thickness on each side, and tails or extensions. |
+| `qtm/geometry.py` | Finds the hatched wall fills around a shaft on a plan and measures them: inner size, thickness on each side, and tails or extensions. On elevations it finds openings (boxes with an X) and matches the level lines to the written RLs. |
 | `qtm/quantities/walls.py` | Wall concrete by lift: plan area × height, minus openings. Each result takes the status of its weakest input. |
 | `qtm/trial.py` + `trials/*.json` | Takeoff trials. Every input names its sheet and how it was read. Text inputs are checked against the PDF. |
 

@@ -53,3 +53,22 @@ def test_other_colours_and_seed_outside_are_ignored():
     reg = fill_region(paths, G)
     assert region_around(reg, (500, 500)) is None
     assert reg.bounds[2] == pytest.approx(25)
+
+
+def test_crossed_boxes_and_level_matching():
+    from qtm.geometry import crossed_boxes, level_lines, match_levels
+    from qtm.pdf_source import PT_TO_MM, Segment
+    k = 100 * PT_TO_MM                       # 1:100, mm per pt
+    gf, l1, l2 = 900.0, 900 - 3200 / k, 900 - 6200 / k
+    segs = [Segment(0, y, 2000, y) for y in (gf, l1, l2)]
+    segs += [Segment(0, 40, 2000, 40)]       # sheet border: must not confuse matching
+    w, h = 1200 / k, 2200 / k
+    for y in (gf, l1):                       # a door on GF and L1
+        segs += [Segment(100, y - h, 100 + w, y), Segment(100, y, 100 + w, y - h)]
+    segs += [Segment(300, 500, 310, 510)]    # single diagonal: not a box
+    boxes = crossed_boxes(segs)
+    assert len(boxes) == 2 and all(b.w * k == pytest.approx(1200) for b in boxes)
+    lines = level_lines(segs, 1500)
+    at = match_levels(lines, [("gf", 45.155), ("l1", 48.355), ("l2", 51.355)], k)
+    assert at == {"gf": pytest.approx(gf, abs=0.01), "l1": pytest.approx(l1, abs=0.01), "l2": pytest.approx(l2, abs=0.01)}
+    assert match_levels(lines, [("gf", 45.155), ("l1", 49.0)], k) is None

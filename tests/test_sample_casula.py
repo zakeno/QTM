@@ -108,7 +108,7 @@ def test_lift_core_measured_from_plans(tmp_path):
     c = store.connect(tmp_path / "m.sqlite")
     ingest(c, STRUCT, "structural")
     ingest(c, ARCH, "architectural")
-    spec, values, excs, measures = prepare(Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json", c)
+    spec, values, excs, (measures, openings) = prepare(Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json", c)
     assert [m.lift for m in measures] == ["PIT", "GF", "L1", "L2", "L3", "L4", "L5", "RT-TOP"]
     for m in measures:
         assert m.inner_mm == (pytest.approx(2100, abs=3), pytest.approx(2350, abs=3))
@@ -123,3 +123,8 @@ def test_lift_core_measured_from_plans(tmp_path):
     assert values["ext_l3_rt"].status.value == "Unresolved"
     assert not [e for e in excs if e.code in ("MEAS_UNMODELLED_WALL", "MEAS_PIECE_NOT_ON_DRAWING",
                                               "MEAS_WRITTEN_DIFFERS", "MEAS_CORE_NOT_FOUND")]
+    # openings found on the S4.01 elevations: CW1 at GF, CW2 on every lift GF to RT-TOP
+    assert [(o.wall, o.lift) for o in openings] == [("CW1", "GF")] + [("CW2", l) for l in
+                                                     ["GF", "L1", "L2", "L3", "L4", "L5", "RT-TOP"]]
+    assert all(o.width_mm == pytest.approx(1180, abs=5) for o in openings)
+    assert not [e for e in excs if e.code in ("MEAS_OPENING_COUNT", "MEAS_LEVELS_NOT_MATCHED")]
