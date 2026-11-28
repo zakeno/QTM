@@ -29,6 +29,7 @@ from pathlib import Path
 from . import store
 from .exception_register import QtmException, Severity
 from .pdf_source import DocumentChanged, open_verified
+from .quantities.formwork import by_wall as fw_by_wall, totals as fw_totals
 from .quantities.walls import (Lift, LiftResult, Opening, Value, WallPiece, apply_errors, by_wall, plan_area_check,
                                totals, wall_concrete)
 from .status import Status
@@ -287,6 +288,8 @@ class TrialResult:
     totals: dict[str, float]
     measures: list = field(default_factory=list)
     openings: list = field(default_factory=list)
+    formwork: list = field(default_factory=list)
+    formwork_totals: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -300,6 +303,8 @@ class LevelMeasure:
     extras: list[tuple[str, str, float, float]]   # (face, mark, length_mm, thickness_mm)
     calibration: Status
     calibration_checks: str = ""
+    shaft_perimeter_mm: float = 0.0     # the shaft (inner) outline
+    outer_perimeter_mm: float = 0.0     # the outside outline, including tails, extensions and their ends
 
 
 def _tol(written_mm: float, ratio: float) -> float:
@@ -395,6 +400,9 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
                           {f: t * k for f, t in cm.thickness_pt.items()}, cm.area_pt2 * k * k / 1e6,
                           [(e.face, m["faces"].get(e.face, "?"), e.length_pt * k, e.thickness_pt * k) for e in cm.extras],
                           cal.status, checks_summary(cal))
+        from shapely.geometry import Point as _Pt, Polygon as _Poly
+        lm.shaft_perimeter_mm = sum(r.length for r in core.interiors if _Poly(r).contains(_Pt(seed))) * k
+        lm.outer_perimeter_mm = core.exterior.length * k
         out.append(lm)
         # thickness along each face (M2): a spread means a nib, recess or merged fill
         for face, mark in m["faces"].items():
@@ -643,9 +651,63 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
         res, e = wall_concrete(pieces, lifts, openings, thk)
         apply_errors(res, excs + e)          # an error about a wall or lift makes it Unresolved
         excs += [x for x in e if x.describe() not in {y.describe() for y in excs}]
-        out.append(TrialResult(conv, res, totals(res), measures, measured_openings))
+        tr = TrialResult(conv, res, totals(res), measures, measured_openings)
+        if spec.get("formwork"):
+            fw, fe = trial_formwork(spec, values, conv, openings, thk, measures)
+            apply_errors(fw, excs + fe, "formwork")
+            excs += [x for x in fe if x.describe() not in {y.describe() for y in excs}]
+            tr.formwork, tr.formwork_totals = fw, fw_totals(fw)
+        out.append(tr)
     excs += compare_reference(spec, out)
     return out, excs
+
+
+def formwork_faces(spec: dict, values: dict[str, Value]) -> list:
+    """Faces from the trial's formwork section, plus both sides, the stop-end and the
+    abutment of every tail or extension piece."""
+    from .quantities.formwork import Face
+    faces = []
+    for f in spec["formwork"]["faces"]:
+        faces.append(Face(f["mark"], f["kind"], evaluate(f["length"], values),
+                          frozenset(f["lifts"]) if f.get("lifts") else None, f.get("count", 1)))
+    for p in spec["pieces"]:
+        if p.get("part", "core") == "core":
+            continue
+        lifts = frozenset(p["lifts"]) if p.get("lifts") else None
+        faces.append(Face(p["mark"], "outer", evaluate(p["length"], values), lifts, 2))    # both sides
+        faces.append(Face(p["mark"], "end", evaluate(p["thk"], values), lifts, 1))         # stop-end
+        if p.get("abuts"):                                                                  # covered strip
+            faces.append(Face(p["abuts"], "outer", evaluate(p["thk"], values), lifts, -1))
+    return faces
+
+
+def trial_formwork(spec: dict, values: dict[str, Value], conv: str, openings: list, thk: Value, measures: list):
+    """Formwork for one convention, checked against the outlines measured on the plans."""
+    from .quantities.formwork import FormLift, Rules, wall_formwork
+    fws = spec["formwork"]
+    faces = formwork_faces(spec, values)
+    lifts = []
+    for l in spec["lifts"]:
+        full = evaluate(f"{l['top']} - {l['base']}", values)
+        soffit = evaluate(f"{l['top']} - {l['slab_above']} - {l['base']}", values) if l.get("slab_above") else full
+        lifts.append(FormLift(l["name"], full, soffit))
+    r = fws["rules"]
+    rules = Rules(values[r["shaft_full_height"]], values[r["deduct_openings"]], values[r["reveals"]],
+                  values[r["pit_outer_formed"]], r.get("pit_lift", "PIT"))
+    res, excs = wall_formwork(faces, lifts, openings, thk, rules, conv)
+    # the face lengths must add up to the outlines measured on each plan
+    for lm in measures:
+        mine = [f for f in faces if f.applies(lm.lift)]
+        for kind, measured in (("shaft", lm.shaft_perimeter_mm),
+                               ("outer", lm.outer_perimeter_mm)):
+            got = sum(f.length_m.value * f.count for f in mine
+                      if (f.kind == "shaft") == (kind == "shaft")) * 1000
+            if measured and abs(got - measured) > _tol(got, 100):
+                excs.append(QtmException(
+                    "FW_PERIMETER_DIFFERS", Severity.ERROR,
+                    f"{lm.lift} ({lm.sheet}): {kind} faces add up to {got:.0f} mm but the plan outline is "
+                    f"{measured:.0f} mm", sheet=lm.sheet, evidence={"lift": lm.lift, "only": "formwork"}))
+    return res, excs
 
 
 REFERENCE_TOL_M3 = 0.005
@@ -722,7 +784,8 @@ def report_trial(spec_path: str | Path, con: sqlite3.Connection, out_dir: str | 
     stamp = run_stamp(spec_path, con)
     title = json.loads(Path(spec_path).read_text())["name"]
     path = write_reports(results, excs, out_dir, title, stamp)
-    store.insert_trial_run(con, stamp, str(path), {r.convention: r.totals for r in results}, excs)
+    store.insert_trial_run(con, stamp, str(path), {r.convention: {"concrete_m3": r.totals, "formwork_m2": r.formwork_totals}
+                                                   for r in results}, excs)
     return path
 
 
@@ -739,15 +802,7 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
                 w.writerow([r.convention, x.wall, x.lift, f"{x.height_m:.3f}", f"{x.gross_m3:.3f}", f"{x.openings_m3:.3f}",
                             f"{x.net_m3:.3f}", x.status.value, x.grade, x.grade_status.value, " ; ".join(x.issues),
                             " ; ".join(x.inputs)])
-    md = [f"# {title}", ""]
-    if stamp:
-        md += [f"Run {stamp['run_at']} with QTM code {stamp['code']}. "
-               f"Trial file {stamp['trial']} ({(stamp['trial_sha256'] or '-')[:12]}), "
-               f"answers {stamp['answers']} ({(stamp['answers_sha256'] or 'none')[:12]}).", "",
-               "| Drawing | Rev | File | Fingerprint |", "|---|---|---|---|"]
-        md += [f"| {d['sheet']} | {d.get('revision') or '-'} | {d.get('file', d.get('problem', ''))} | "
-               f"{(d.get('sha256') or '-')[:12]} |" for d in stamp["drawings"]]
-        md.append("")
+    md = [f"# {title}", ""] + _stamp_lines(stamp)
     for r in results:
         md += [f"## Convention: {r.convention.replace('_', ' ')}", "",
                "| Wall | Lift | Height m | Gross m³ | Openings m³ | Net m³ | Status | Grade |",
@@ -779,6 +834,56 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
         md.append("")
     md += ["## Exceptions", ""] + [f"- {e.describe()}" for e in excs] + [""]
     path = out_dir / "lift_core_concrete.md"
+    path.write_text("\n".join(md))
+    if results and results[0].formwork:
+        write_formwork_report(results, excs, out_dir, title, stamp)
+    return path
+
+
+def _stamp_lines(stamp: dict | None) -> list[str]:
+    if not stamp:
+        return []
+    md = [f"Run {stamp['run_at']} with QTM code {stamp['code']}. "
+          f"Trial file {stamp['trial']} ({(stamp['trial_sha256'] or '-')[:12]}), "
+          f"answers {stamp['answers']} ({(stamp['answers_sha256'] or 'none')[:12]}).", "",
+          "| Drawing | Rev | File | Fingerprint |", "|---|---|---|---|"]
+    md += [f"| {d['sheet']} | {d.get('revision') or '-'} | {d.get('file', d.get('problem', ''))} | "
+           f"{(d.get('sha256') or '-')[:12]} |" for d in stamp["drawings"]]
+    return md + [""]
+
+
+def write_formwork_report(results: list[TrialResult], excs: list[QtmException], out_dir: Path, title: str,
+                          stamp: dict | None = None) -> Path:
+    out_dir = Path(out_dir)
+    with open(out_dir / "lift_core_formwork.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["convention", "wall", "lift", "shaft_m2", "outer_m2", "ends_m2", "openings_m2", "reveals_m2",
+                    "net_m2", "status", "issues", "sources"])
+        for r in results:
+            for x in r.formwork:
+                w.writerow([r.convention, x.wall, x.lift] + [f"{v:.3f}" for v in
+                           (x.shaft_m2, x.outer_m2, x.ends_m2, x.openings_m2, x.reveals_m2, x.net_m2)]
+                           + [x.status.value, " ; ".join(x.issues), " ; ".join(x.inputs)])
+    md = [f"# {title.replace('concrete', 'formwork')}", ""] + _stamp_lines(stamp)
+    md += ["Contact area. Shaft = face inside the lift shaft; outer = outside face; ends = stop-ends of tails and "
+           "extensions; openings are deducted and reveals added as the formwork rules say.", ""]
+    for r in results:
+        md += [f"## Convention: {r.convention.replace('_', ' ')}", "",
+               "| Wall | Lift | Shaft m² | Outer m² | Ends m² | Openings m² | Reveals m² | Net m² | Status |",
+               "|---|---|---:|---:|---:|---:|---:|---:|---|"]
+        for x in r.formwork:
+            md.append(f"| {x.wall} | {x.lift} | {x.shaft_m2:.3f} | {x.outer_m2:.3f} | {x.ends_m2:.3f} | "
+                      f"-{x.openings_m2:.3f} | +{x.reveals_m2:.3f} | {x.net_m2:.3f} | "
+                      f"{x.status.value}{' (' + ', '.join(x.issues) + ')' if x.issues else ''} |")
+        md += ["", "| Total by wall | m² |", "|---|---:|"]
+        md += [f"| {k} | {v:.3f} |" for k, v in fw_by_wall(r.formwork).items()]
+        md += ["", "| Total by status | m² |", "|---|---:|"]
+        md += [f"| {k} | {v:.3f} |" for k, v in r.formwork_totals.items()]
+        md.append("")
+    fx = [e for e in excs if e.code.startswith("FW_") or e.code.startswith("TRIAL_INPUT")]
+    md += ["## Exceptions", ""] + [f"- {e.describe()}" for e in fx] + ["", "Exceptions shared with the concrete "
+                                                                      "report are listed there."]
+    path = out_dir / "lift_core_formwork.md"
     path.write_text("\n".join(md))
     return path
 
