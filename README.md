@@ -48,8 +48,20 @@ qtm --db casula.sqlite review trials/casula_lift_core.json      # answer them on
 and the sheets to check (`see:`). Those are the sheets named in the trial file, then sheets whose title matches,
 then sheets whose PDF text mentions the topic.
 Press Enter to confirm the value, type a new value, or add a note after `#`.
-Answers are saved to `trials/<trial>.answers.json` with a timestamp, the old value and your note. They become Verified,
-and the report is regenerated.
+Answers are saved to `trials/<trial>.answers.json` with a timestamp, the old value, your note, and the revision and
+file fingerprint of the sheet the value comes from. They become Verified, and the report is regenerated.
+
+Safety rules (from the 2026-11-29 audit):
+
+- Values typed into the trial file (kind `operator`) are Provisional until you answer them. Only the answers file
+  makes them Verified.
+- A `text` value is Verified only if the quoted text is on the sheet and says the same number.
+- An answer goes stale, and becomes a question again, when its sheet's revision or file changes, or when the
+  trial file's value changes.
+- Before measuring, each PDF is checked against the fingerprint taken at ingest. When a newer package is
+  ingested, its sheets supersede older revisions. A newer package with an older revision is refused.
+- Any error about a wall or lift (missing plan, opening count, negative height and so on) makes that result
+  Unresolved, so it can't enter the Verified total.
 
 ## Tests
 

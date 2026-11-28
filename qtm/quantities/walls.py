@@ -67,6 +67,7 @@ class LiftResult:
     grade: str | None
     grade_status: Status
     inputs: list[str] = field(default_factory=list)   # sources used
+    issues: list[str] = field(default_factory=list)   # errors that made this result Unresolved
 
 
 def plan_area(pieces: list[WallPiece]) -> tuple[float, Status]:
@@ -83,7 +84,7 @@ def plan_area_check(pieces: list[WallPiece], outer: tuple[float, float], inner: 
     if abs(got - expected) > tol_m2:
         return QtmException("QTY_PLAN_AREA_MISMATCH", Severity.ERROR,
                             f"wall pieces give {got:.4f} m2 but outer-inner rectangles give {expected:.4f} m2",
-                            evidence={"pieces_m2": got, "rectangles_m2": expected})
+                            evidence={"pieces_m2": got, "rectangles_m2": expected, "scope": "all"})
     return None
 
 
@@ -96,16 +97,19 @@ def wall_concrete(pieces: list[WallPiece], lifts: list[Lift], openings: list[Ope
     for o in openings:
         if o.lift not in lift_names:
             excs.append(QtmException("QTY_OPENING_NO_LIFT", Severity.ERROR,
-                                     f"opening in {o.wall} refers to unknown lift {o.lift!r}"))
+                                     f"opening in {o.wall} refers to unknown lift {o.lift!r}",
+                                     evidence={"wall": o.wall}))
         if o.wall not in marks:
             excs.append(QtmException("QTY_OPENING_NO_WALL", Severity.ERROR,
-                                     f"opening refers to unknown wall {o.wall!r}"))
+                                     f"opening refers to unknown wall {o.wall!r}",
+                                     evidence={"lift": o.lift} if o.lift in lift_names else {"scope": "all"}))
     results: list[LiftResult] = []
     for l in lifts:
         h = l.top_rl.value - l.base_rl.value
         if h <= 0:
             excs.append(QtmException("QTY_NEGATIVE_HEIGHT", Severity.ERROR,
-                                     f"lift {l.name}: top RL {l.top_rl.value} not above base RL {l.base_rl.value}"))
+                                     f"lift {l.name}: top RL {l.top_rl.value} not above base RL {l.base_rl.value}",
+                                     evidence={"lift": l.name}))
         for mark in marks:
             mine = [p for p in pieces if p.mark == mark and p.applies(l.name)]
             if not mine:
@@ -116,7 +120,8 @@ def wall_concrete(pieces: list[WallPiece], lifts: list[Lift], openings: list[Ope
             for o in ops:
                 if o.height_m.value > h:
                     excs.append(QtmException("QTY_OPENING_TALLER_THAN_LIFT", Severity.ERROR,
-                                             f"opening in {mark} ({o.height_m.value} m) taller than lift {l.name} ({h:.3f} m)"))
+                                             f"opening in {mark} ({o.height_m.value} m) taller than lift {l.name} ({h:.3f} m)",
+                                             evidence={"wall": mark, "lift": l.name}))
             statuses = [area_status, l.base_rl.status, l.top_rl.status, thickness_m.status]
             statuses += [s for o in ops for s in (o.width_m.status, o.height_m.status, o.count.status)]
             srcs = list(dict.fromkeys([p.length_m.source for p in mine] + [l.base_rl.source, l.top_rl.source]
@@ -125,6 +130,28 @@ def wall_concrete(pieces: list[WallPiece], lifts: list[Lift], openings: list[Ope
             results.append(LiftResult(mark, l.name, h, gross, op, gross - op, Status.weakest(*statuses),
                                       l.grade, l.grade_status, srcs))
     return results, excs
+
+
+def apply_errors(results: list[LiftResult], excs: list[QtmException]) -> list[LiftResult]:
+    """A result is Unresolved when any ERROR names it.
+
+    An exception names results through its evidence: "wall" and/or "lift" pick
+    the matching results (a missing key matches any), and "scope": "all" picks
+    every result. Errors that name no wall, lift or scope are about inputs,
+    whose own status already reaches the results."""
+    for e in excs:
+        if e.severity is not Severity.ERROR:
+            continue
+        ev = e.evidence or {}
+        wall, lift = ev.get("wall"), ev.get("lift")
+        if ev.get("scope") != "all" and wall is None and lift is None:
+            continue
+        for r in results:
+            if (wall is None or r.wall == wall) and (lift is None or r.lift == lift):
+                r.status = Status.UNRESOLVED
+                if e.code not in r.issues:
+                    r.issues.append(e.code)
+    return results
 
 
 def by_wall(results: list[LiftResult]) -> dict[str, float]:

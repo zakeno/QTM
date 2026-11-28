@@ -19,15 +19,17 @@ def setup(tmp_path):
 def test_questions_lists_non_verified_unresolved_first(tmp_path):
     p, con = setup(tmp_path)
     qs = questions(p, con)
-    assert [(q.name, q.status) for q in qs] == [("b", Status.UNRESOLVED), ("a", Status.PROVISIONAL)]
+    # c was typed into the trial file as an operator value: it still needs the operator's answer
+    assert [(q.name, q.status) for q in qs] == [("b", Status.UNRESOLVED), ("a", Status.PROVISIONAL),
+                                                ("c", Status.PROVISIONAL)]
 
 
 def test_review_records_answers_and_they_verify(tmp_path):
     p, con = setup(tmp_path)
-    replies = iter(["1.05 # S4.10 detail", ""])     # change b, confirm a
+    replies = iter(["1.05 # S4.10 detail", "", ""])     # change b, confirm a and c
     out: list[str] = []
     n = review(p, con, ask=lambda _: next(replies), say=out.append)
-    assert n == 2
+    assert n == 3
     ans = load_answers(p)
     assert ans["b"]["value"] == 1.05 and ans["b"]["previous"] == 0.2 and ans["b"]["note"] == "S4.10 detail"
     assert ans["a"]["value"] == 1.2

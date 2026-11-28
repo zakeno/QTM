@@ -87,6 +87,22 @@ def open_readonly(path: str | Path) -> pymupdf.Document:
     return pymupdf.open(stream=data, filetype="pdf")
 
 
+class DocumentChanged(Exception):
+    """The file on disk is not the file that was ingested."""
+
+
+def open_verified(path: str | Path, sha256: str) -> pymupdf.Document:
+    """Open read-only, but only if the bytes still match the fingerprint taken at ingest.
+    The hash is taken from the same bytes that are opened, so nothing can change in between."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        raise DocumentChanged(f"{Path(path).name} cannot be read ({e.strerror}); re-ingest it") from e
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise DocumentChanged(f"{Path(path).name} has changed since it was ingested (fingerprint differs); re-ingest it")
+    return pymupdf.open(stream=data, filetype="pdf")
+
+
 def _rect_tuple(r: pymupdf.Rect) -> tuple[float, float, float, float]:
     r = pymupdf.Rect(r)
     r.normalize()

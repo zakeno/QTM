@@ -8,6 +8,7 @@ current, and older rows remain as history.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -184,11 +185,56 @@ def current_calibration(con: sqlite3.Connection, sheet_id: int, view: str = "she
         (sheet_id, view)).fetchone()
 
 
+def compare_revisions(a: str | None, b: str | None) -> int | None:
+    """>0 if revision a is later than b, 0 if equal, <0 if earlier, None if they cannot be compared
+    (blank, or different schemes such as '3' against 'C')."""
+    a, b = (a or "").strip().upper(), (b or "").strip().upper()
+    if not a or not b:
+        return None
+    if a == b:
+        return 0
+    ma, mb = re.fullmatch(r"([A-Z]*)(\d*)", a), re.fullmatch(r"([A-Z]*)(\d*)", b)
+    if not ma or not mb:
+        return None
+    (pa, na), (pb, nb) = ma.groups(), mb.groups()
+    if na and nb and pa == pb:                   # 1 vs 2, P1 vs P2
+        return (int(na) > int(nb)) - (int(na) < int(nb))
+    if not na and not nb and len(pa) == len(pb):  # A vs C
+        return (pa > pb) - (pa < pb)
+    return None
+
+
 def find_sheet(con: sqlite3.Connection, drawing_number: str) -> sqlite3.Row:
-    rows = con.execute("SELECT * FROM sheets WHERE drawing_number = ?", (drawing_number,)).fetchall()
-    if len(rows) != 1:
-        raise LookupError(f"drawing {drawing_number!r} matches {len(rows)} sheets")
-    return rows[0]
+    """The current sheet with this drawing number.
+
+    When several ingested packages hold the drawing, the sheet from the most
+    recently ingested package is current, but only if its revision is the same
+    or later than every older one. Anything else is ambiguous and refused."""
+    rows = con.execute(
+        """SELECT s.*, d.ingested_at FROM sheets s JOIN documents d ON d.id = s.document_id
+           WHERE s.drawing_number = ? ORDER BY d.ingested_at DESC, d.id DESC""", (drawing_number,)).fetchall()
+    if not rows:
+        raise LookupError(f"drawing {drawing_number!r} is not in the register")
+    if len({r["document_id"] for r in rows}) < len(rows):
+        raise LookupError(f"drawing {drawing_number!r} appears more than once in the same package")
+    newest = rows[0]
+    for old in rows[1:]:
+        c = compare_revisions(newest["revision"], old["revision"])
+        if c is None or c < 0:
+            raise LookupError(f"drawing {drawing_number!r}: the newest package has rev {newest['revision'] or '?'} "
+                              f"but an older one has rev {old['revision'] or '?'}; cannot tell which is current")
+    return newest
+
+
+def superseded(con: sqlite3.Connection, drawing_number: str) -> list[sqlite3.Row]:
+    """Older copies of a drawing that find_sheet passed over."""
+    current = find_sheet(con, drawing_number)
+    return [r for r in con.execute("SELECT * FROM sheets WHERE drawing_number = ? AND id != ?",
+                                   (drawing_number, current["id"]))]
+
+
+def document_of(con: sqlite3.Connection, sheet: sqlite3.Row) -> sqlite3.Row:
+    return con.execute("SELECT * FROM documents WHERE id = ?", (sheet["document_id"],)).fetchone()
 
 
 def load_spans(con: sqlite3.Connection, sheet_id: int) -> list[Span]:

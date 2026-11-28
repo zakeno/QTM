@@ -5,7 +5,13 @@ Every input value names its source sheet and how it was read:
                  present on that sheet, and the value starts as Verified.
 - kind "vector": drawn as stroked lines (no PDF text), so it was read by eye or
                  by an AI. It is Provisional until the operator confirms it.
-- kind "operator": supplied or confirmed by the operator; Verified.
+- kind "operator" / "operator_confirmed": typed into the trial file from the
+                 operator's own takeoff or messages. The file cannot prove who
+                 typed it, so it is Provisional until the operator answers it.
+- Only the answers file (<trial>.answers.json, written by `qtm review` or
+  record_answer) makes an operator value Verified. Each answer is stamped with
+  the sheet revision and file fingerprint it was given against; when either
+  changes, the answer is stale and the value becomes a question again.
 - An explicit "status" in the file can always downgrade a value. It can never
   upgrade one.
 """
@@ -15,14 +21,16 @@ import ast
 import csv
 import json
 import operator
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import store
 from .exception_register import QtmException, Severity
-from .pdf_source import open_readonly
-from .quantities.walls import Lift, LiftResult, Opening, Value, WallPiece, by_wall, plan_area_check, totals, wall_concrete
+from .pdf_source import DocumentChanged, open_verified
+from .quantities.walls import (Lift, LiftResult, Opening, Value, WallPiece, apply_errors, by_wall, plan_area_check,
+                               totals, wall_concrete)
 from .status import Status
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
@@ -52,17 +60,86 @@ def evaluate(expr: str, values: dict[str, Value]) -> Value:
                  " | ".join(dict.fromkeys(u.source for u in used)))
 
 
-def _sheet_words(con: sqlite3.Connection, drawing: str, cache: dict) -> set[str] | None:
+def _sheet(con: sqlite3.Connection, drawing: str, excs: list[QtmException] | None = None):
+    """The current sheet (see store.find_sheet). Older copies it supersedes are reported."""
+    row = store.find_sheet(con, drawing)
+    if excs is not None:
+        for old in store.superseded(con, drawing):
+            excs.append(QtmException("REG_SUPERSEDED", Severity.INFO,
+                                     f"{drawing} rev {row['revision'] or '?'} used; it supersedes rev {old['revision'] or '?'} "
+                                     f"from an earlier package", sheet=drawing))
+    return row
+
+
+def _page(con: sqlite3.Connection, row, docs: dict):
+    """The sheet's page, opened only if its file still matches the ingested fingerprint."""
+    if row["document_id"] not in docs:
+        d = store.document_of(con, row)
+        docs[row["document_id"]] = open_verified(d["path"], d["sha256"])
+    return docs[row["document_id"]][row["page_index"]]
+
+
+def _sheet_words(con: sqlite3.Connection, drawing: str, cache: dict) -> set[str] | str:
+    """Words on the sheet, or a string saying why they cannot be read."""
     if drawing not in cache:
         try:
-            row = store.find_sheet(con, drawing)
-        except LookupError:
-            cache[drawing] = None
-            return None
-        path = con.execute("SELECT path FROM documents WHERE id=?", (row["document_id"],)).fetchone()["path"]
-        page = open_readonly(path)[row["page_index"]]
-        cache[drawing] = {w[4] for w in page.get_text("words")}
+            cache[drawing] = {w[4] for w in _page(con, _sheet(con, drawing), cache.setdefault("_docs", {})).get_text("words")}
+        except (LookupError, DocumentChanged) as e:
+            cache[drawing] = str(e)
     return cache[drawing]
+
+
+_NUM_RE = re.compile(r"\d[\d,.]*")
+
+
+def text_matches_value(text: str, value: float, unit: str) -> bool | None:
+    """Does the written text say the same as the value? None when the unit is not a length.
+
+    Drawings write lengths in mm ("2,100", "580") and levels in m with a comma
+    decimal ("+45,155"), so the number is read both ways and in both units."""
+    if unit not in ("m", "mm"):
+        return None
+    m = _NUM_RE.search(text)
+    if not m:
+        return False
+    raw = m.group(0).rstrip(",.")
+    nums = set()
+    try:
+        nums.add(float(raw.replace(",", "")))
+    except ValueError:
+        pass
+    if raw.count(",") == 1 and "." not in raw:
+        nums.add(float(raw.replace(",", ".")))
+    want_mm = value * 1000 if unit == "m" else value
+    return any(abs(n - want_mm) <= 0.5 or abs(n * 1000 - want_mm) <= 0.5 for n in nums)
+
+
+def sheet_stamp(con: sqlite3.Connection, drawing: str | None) -> dict:
+    """Which revision and file an answer was given against ({} when the value has no register sheet)."""
+    if not drawing:
+        return {}
+    try:
+        row = store.find_sheet(con, drawing)
+    except LookupError:
+        return {}
+    return {"sheet": drawing, "revision": row["revision"], "sha256": store.document_of(con, row)["sha256"]}
+
+
+def answer_problem(con: sqlite3.Connection, spec_value: dict, answer: dict) -> str | None:
+    """Why an answer no longer holds, or None if it still does."""
+    prev = answer.get("previous")
+    if prev is not None and abs(float(prev) - float(spec_value["value"])) > 1e-9 \
+            and abs(float(answer["value"]) - float(spec_value["value"])) > 1e-9:
+        return f"the trial file value changed from {prev:g} to {spec_value['value']:g} since you answered"
+    if "sha256" in answer:
+        now = sheet_stamp(con, answer.get("sheet"))
+        if not now:
+            return f"{answer.get('sheet')} is no longer in the register (or is ambiguous)"
+        if now["revision"] != answer.get("revision"):
+            return f"{answer['sheet']} was rev {answer.get('revision') or '?'} when you answered and is now rev {now['revision'] or '?'}"
+        if now["sha256"] != answer["sha256"]:
+            return f"{answer['sheet']} comes from a different file than when you answered"
+    return None
 
 
 def answers_path(spec_path: str | Path) -> Path:
@@ -84,29 +161,45 @@ def load_values(spec: dict, con: sqlite3.Connection,
     for name, v in spec["values"].items():
         if name in answers:
             a = answers[name]
-            values[name] = Value(float(a["value"]), v["unit"], Status.VERIFIED,
-                                 f"operator answer {a['answered_at']}" + (f": {a['note']}" if a.get("note") else "")
-                                 + f" (was {v['value']} from {v['sheet']})")
+            problem = answer_problem(con, v, a)
+            if problem is None:
+                values[name] = Value(float(a["value"]), v["unit"], Status.VERIFIED,
+                                     f"operator answer {a['answered_at']}" + (f": {a['note']}" if a.get("note") else "")
+                                     + f" (was {v['value']} from {v['sheet']})")
+                if "sha256" not in a and sheet_stamp(con, v.get("sheet")):
+                    excs.append(QtmException("ANSWER_UNSTAMPED", Severity.WARNING,
+                                             f"{name}: your answer was recorded without the revision of {v['sheet']}, "
+                                             f"so a later revision would not be noticed", sheet=v.get("sheet")))
+                continue
+            excs.append(QtmException("ANSWER_STALE", Severity.ERROR,
+                                     f"{name}: your answer {float(a['value']):g} {v['unit']} needs checking again: {problem}",
+                                     sheet=v.get("sheet")))
+            values[name] = Value(float(v["value"]), v["unit"], Status.UNRESOLVED,
+                                 f"{v['sheet']}: {v.get('note', '')}; earlier answer {float(a['value']):g} is stale: {problem}")
             continue
         src = f"{v['sheet']}: {v.get('note', '')}".strip(": ")
         if v["kind"] == "text":
             words = _sheet_words(con, v["sheet"], cache)
-            if words is None:
+            if isinstance(words, str):
                 st = Status.UNRESOLVED
-                excs.append(QtmException("TRIAL_SHEET_MISSING", Severity.ERROR,
-                                         f"{name}: sheet {v['sheet']} is not in the register", sheet=v["sheet"]))
+                excs.append(QtmException("TRIAL_SHEET_MISSING", Severity.ERROR, f"{name}: {words}", sheet=v["sheet"]))
             elif v["text"] not in words:
                 st = Status.UNRESOLVED
                 excs.append(QtmException("TRIAL_TEXT_NOT_FOUND", Severity.ERROR,
                                          f"{name}: text {v['text']!r} not found on {v['sheet']}", sheet=v["sheet"]))
+            elif text_matches_value(v["text"], float(v["value"]), v["unit"]) is False:
+                st = Status.UNRESOLVED
+                excs.append(QtmException("TRIAL_TEXT_VALUE_MISMATCH", Severity.ERROR,
+                                         f"{name}: the trial file says {v['value']} {v['unit']} but the text it quotes "
+                                         f"from {v['sheet']} is {v['text']!r}", sheet=v["sheet"]))
             else:
                 st = Status.VERIFIED
             src = f"{v['sheet']} text '{v['text']}'" + (f" ({v['note']})" if v.get("note") else "")
         elif v["kind"] == "vector":
             st = Status.PROVISIONAL
         elif v["kind"] in ("operator", "operator_confirmed"):
-            # the operator resolves uncertainty: a value they supplied or confirmed is Verified
-            st = Status.VERIFIED
+            # typed into the trial file: only an answer from the operator makes it Verified
+            st = Status.PROVISIONAL
         else:
             raise ValueError(f"{name}: unknown kind {v['kind']!r}")
         if "status" in v:
@@ -166,17 +259,18 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
     docs: dict = {}
     for lift, sheet in m["plans"].items():
         try:
-            row = store.find_sheet(con, sheet)
-        except LookupError:
-            excs.append(QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"{lift}: plan {sheet} not in register", sheet=sheet))
+            row = _sheet(con, sheet, excs)
+            page = _page(con, row, docs)
+        except (LookupError, DocumentChanged) as e:
+            excs.append(QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"{lift}: plan {sheet}: {e}", sheet=sheet,
+                                     evidence={"lift": lift}))
             continue
-        path = con.execute("SELECT path FROM documents WHERE id=?", (row["document_id"],)).fetchone()["path"]
-        doc = docs.setdefault(path, open_readonly(path))
-        region = fill_region(extract_paths(doc[row["page_index"]]), tuple(m["fill_color"]), tuple(m["window"]))
+        region = fill_region(extract_paths(page), tuple(m["fill_color"]), tuple(m["window"]))
         core = region_around(region, seed)
         if core is None:
             excs.append(QtmException("MEAS_CORE_NOT_FOUND", Severity.ERROR,
-                                     f"{lift}: no wall ring found around the shaft on {sheet}", sheet=sheet))
+                                     f"{lift}: no wall ring found around the shaft on {sheet}", sheet=sheet,
+                                     evidence={"lift": lift}))
             continue
         cm = measure_core(core, seed)
         # calibrate this sheet against the written outer size of the core
@@ -185,6 +279,9 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
                                            WrittenDimension(outer_h, cm.outer_h, "text", "core outer depth (A1001)")])
         excs += [e for e in cal_excs if e.code != "CAL_NOT_VERIFIED"]
         if cal.mm_per_pt is None:
+            excs.append(QtmException("MEAS_NO_SCALE", Severity.ERROR,
+                                     f"{lift}: {sheet} cannot be measured (its scale is {cal.status.value})",
+                                     sheet=sheet, evidence={"lift": lift}))
             continue
         k = cal.mm_per_pt
         ratio = cal.stated.ratio
@@ -199,7 +296,8 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
             want = values[name].value * 1000
             if abs(got - want) > _tol(want, ratio):
                 excs.append(QtmException("MEAS_WRITTEN_DIFFERS", Severity.ERROR,
-                                         f"{lift} ({sheet}): {name} written {want:.0f} mm, measured {got:.1f} mm", sheet=sheet))
+                                         f"{lift} ({sheet}): {name} written {want:.0f} mm, measured {got:.1f} mm", sheet=sheet,
+                                         evidence={"lift": lift}))
         # tails / extensions vs the takeoff's wall pieces
         pieces = [p for p in spec["pieces"] if p.get("part", "core") != "core" and lift in p.get("lifts", [])]
         matched: set[int] = set()
@@ -208,7 +306,8 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
             if not cand:
                 excs.append(QtmException("MEAS_UNMODELLED_WALL", Severity.ERROR,
                                          f"{lift} ({sheet}): {mark} continues {length:.0f} mm past the core on the drawing, "
-                                         f"but the takeoff has no piece for it", sheet=sheet))
+                                         f"but the takeoff has no piece for it", sheet=sheet,
+                                         evidence={"lift": lift, **({"wall": mark} if mark != "?" else {})}))
                 continue
             i = cand[0]
             matched.add(i)
@@ -220,12 +319,12 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
                     disagree.setdefault(name, []).append(f"{length:.0f} mm on {sheet}")
                 excs.append(QtmException("MEAS_LENGTH_DIFFERS",
                                          Severity.INFO if name in answers else Severity.ERROR, msg, sheet=sheet,
-                                         evidence={"lift": lift, "mark": mark, "takeoff_mm": want, "measured_mm": round(length, 1)}))
+                                         evidence={"lift": lift, "wall": mark, "takeoff_mm": want, "measured_mm": round(length, 1)}))
         for i, p in enumerate(pieces):
             if i not in matched:
                 excs.append(QtmException("MEAS_PIECE_NOT_ON_DRAWING", Severity.ERROR,
                                          f"{lift} ({sheet}): takeoff has a {p['mark']} {p.get('part')} that the plan does not show",
-                                         sheet=sheet))
+                                         sheet=sheet, evidence={"lift": lift, "wall": p["mark"]}))
     for name, found in disagree.items():
         v = values[name]
         values[name] = Value(v.value, v.unit, Status.UNRESOLVED,
@@ -257,21 +356,23 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
     values = dict(values)
     sheet = m["sheet"]
     try:
-        row = store.find_sheet(con, sheet)
-    except LookupError:
-        return [], [QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"elevation {sheet} not in register", sheet=sheet)], values
-    path = con.execute("SELECT path FROM documents WHERE id=?", (row["document_id"],)).fetchone()["path"]
-    segs = stroked_segments(extract_paths(open_readonly(path)[row["page_index"]]))
+        row = _sheet(con, sheet, excs)
+        segs = stroked_segments(extract_paths(_page(con, row, {})))
+    except (LookupError, DocumentChanged) as e:
+        return [], [QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"elevation {sheet}: {e}", sheet=sheet,
+                                 evidence={"scope": "all"})], values
     cal, _ = calibrate(row["scale_text"], (row["width_pt"], row["height_pt"]), sheet=sheet)
     if cal.mm_per_pt is None:
-        return [], [QtmException("MEAS_NO_SCALE", Severity.ERROR, f"{sheet} has no usable scale", sheet=sheet)], values
+        return [], [QtmException("MEAS_NO_SCALE", Severity.ERROR, f"{sheet} has no usable scale", sheet=sheet,
+                                 evidence={"scope": "all"})], values
     k = cal.mm_per_pt
     lines = level_lines(segs, m["level_line_min_length"], m.get("y_max"))
     rls = [(n, values[n].value) for n in m["levels"]]
     at = match_levels(lines, rls, k)
     if at is None:
         return [], [QtmException("MEAS_LEVELS_NOT_MATCHED", Severity.ERROR,
-                                 f"level lines on {sheet} do not match the RLs {[n for n, _ in rls]}", sheet=sheet)], values
+                                 f"level lines on {sheet} do not match the RLs {[n for n, _ in rls]}", sheet=sheet,
+                                 evidence={"scope": "all"})], values
     base_to_lift = {l["base"]: l["name"] for l in spec["lifts"]}
     found: list[OpeningMeasure] = []
     for b in crossed_boxes(segs):
@@ -293,7 +394,7 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
         if want.get(key, 0) != got.get(key, 0):
             excs.append(QtmException("MEAS_OPENING_COUNT", Severity.ERROR,
                                      f"{key[0]} {key[1]}: takeoff has {want.get(key, 0)} opening(s), {sheet} shows {got.get(key, 0)}",
-                                     sheet=sheet))
+                                     sheet=sheet, evidence={"wall": key[0], "lift": key[1]}))
     # sizes against the takeoff's door size
     for name, dim in (("door_w", "width_mm"), ("door_h", "height_mm")):
         sizes = sorted({round(getattr(o, dim)) for o in found})
@@ -330,7 +431,13 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
                           (values["inner_x"].value, values["inner_y"].value))
     if chk:
         excs.append(chk)
-    op_status = Status(spec.get("openings_status", "Verified"))
+    # the opening count is typed into the trial file: it is Verified only when the
+    # elevations were measured (a count that disagrees raises an error on that wall/lift)
+    checked = bool(spec.get("measure_openings")) and not any(
+        e.code in ("MEAS_SHEET_MISSING", "MEAS_NO_SCALE", "MEAS_LEVELS_NOT_MATCHED") and e.evidence.get("scope") == "all"
+        for e in excs)
+    op_status = Status.weakest(Status.VERIFIED if checked else Status.PROVISIONAL,
+                               Status(spec.get("openings_status", "Verified")))
     openings = [Opening(o["wall"], o["lift"], values["door_w"], values["door_h"],
                         Value(o["count"], "No.", op_status, spec.get("openings_source", "")))
                 for o in spec["openings"]]
@@ -350,7 +457,8 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
             g, gs = grade(l)
             lifts.append(Lift(l["name"], values[l["base"]], top, g, gs))
         res, e = wall_concrete(pieces, lifts, openings, thk)
-        excs += e
+        apply_errors(res, excs + e)          # an error about a wall or lift makes it Unresolved
+        excs += [x for x in e if x.describe() not in {y.describe() for y in excs}]
         out.append(TrialResult(conv, res, totals(res), measures, measured_openings))
     excs += compare_reference(spec, out)
     return out, excs
@@ -387,11 +495,12 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
     with open(out_dir / "lift_core_concrete.csv", "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["convention", "wall", "lift", "height_m", "gross_m3", "openings_m3", "net_m3", "status", "grade",
-                    "grade_status", "sources"])
+                    "grade_status", "issues", "sources"])
         for r in results:
             for x in r.lifts:
                 w.writerow([r.convention, x.wall, x.lift, f"{x.height_m:.3f}", f"{x.gross_m3:.3f}", f"{x.openings_m3:.3f}",
-                            f"{x.net_m3:.3f}", x.status.value, x.grade, x.grade_status.value, " ; ".join(x.inputs)])
+                            f"{x.net_m3:.3f}", x.status.value, x.grade, x.grade_status.value, " ; ".join(x.issues),
+                            " ; ".join(x.inputs)])
     md = [f"# {title}", ""]
     for r in results:
         md += [f"## Convention: {r.convention.replace('_', ' ')}", "",
@@ -399,7 +508,7 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
                "|---|---|---:|---:|---:|---:|---|---|"]
         for x in r.lifts:
             md.append(f"| {x.wall} | {x.lift} | {x.height_m:.3f} | {x.gross_m3:.3f} | {x.openings_m3:.3f} | {x.net_m3:.3f} | "
-                      f"{x.status.value} | {x.grade} ({x.grade_status.value}) |")
+                      f"{x.status.value}{' (' + ', '.join(x.issues) + ')' if x.issues else ''} | {x.grade} ({x.grade_status.value}) |")
         md += ["", "| Total by wall | m³ |", "|---|---:|"]
         md += [f"| {k} | {v:.3f} |" for k, v in by_wall(r.lifts).items()]
         md += ["", "| Total by status | m³ |", "|---|---:|"]
@@ -490,7 +599,22 @@ def questions(spec_path: str | Path, con: sqlite3.Connection) -> list[Question]:
 
 def _now() -> str:
     from datetime import datetime
-    return datetime.now().isoformat(timespec="minutes")
+    return datetime.now().astimezone().isoformat(timespec="minutes")
+
+
+def record_answer(spec_path: str | Path, con: sqlite3.Connection, name: str, value: float, note: str = "") -> dict:
+    """Save one operator answer, stamped with the revision and file of the value's sheet.
+    Written to a temporary file first, so a crash cannot leave a half-written answers file."""
+    spec = json.loads(Path(spec_path).read_text())
+    v = spec["values"][name]
+    answers = load_answers(spec_path)
+    answers[name] = {"value": float(value), "previous": float(v["value"]), "note": note, "answered_at": _now(),
+                     **sheet_stamp(con, v.get("sheet"))}
+    p = answers_path(spec_path)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(answers, indent=1))
+    tmp.replace(p)
+    return answers[name]
 
 
 def review(spec_path: str | Path, con: sqlite3.Connection, ask=input, say=print) -> int:
@@ -504,7 +628,6 @@ def review(spec_path: str | Path, con: sqlite3.Connection, ask=input, say=print)
     say(f"{len(qs)} input(s) need your decision.")
     say("Press Enter to confirm the value shown, type a new value, 's' to skip or 'q' to stop.")
     say("You can add a note after '#', e.g.  1.05 # per S4.10 lift door detail")
-    answers = load_answers(spec_path)
     recorded = 0
     for i, q in enumerate(qs, 1):
         say("")
@@ -527,8 +650,7 @@ def review(spec_path: str | Path, con: sqlite3.Connection, ask=input, say=print)
             except ValueError:
                 say("    not a number; skipped")
                 continue
-        answers[q.name] = {"value": value, "previous": q.value, "note": note, "answered_at": _now()}
-        answers_path(spec_path).write_text(json.dumps(answers, indent=1))
+        record_answer(spec_path, con, q.name, value, note)
         recorded += 1
         say(f"    recorded {q.name} = {value:g} {q.unit} (Verified)")
     return recorded
