@@ -231,11 +231,38 @@ class LevelMeasure:
     plan_area_m2: float
     extras: list[tuple[str, str, float, float]]   # (face, mark, length_mm, thickness_mm)
     calibration: Status
+    calibration_checks: str = ""
 
 
 def _tol(written_mm: float, ratio: float) -> float:
     from .scale import WRITTEN_TOL_PAPER_MM, WRITTEN_TOL_REL
     return max(WRITTEN_TOL_REL * written_mm, WRITTEN_TOL_PAPER_MM * ratio)
+
+
+def sheet_calibration(con: sqlite3.Connection, row, page, paths, written: list) -> tuple:
+    """Calibrate a sheet for measuring: stated scale and sheet size, the printed ruler,
+    the written checks stored for it (check-dim), plus the given written dimensions."""
+    from .ingest import written_checks
+    from .pdf_source import extract_spans, stroked_segments
+    from .scale import calibrate, find_print_ruler
+    ruler = find_print_ruler(extract_spans(page), stroked_segments(paths))
+    stored = written_checks(store.current_calibration(con, row["id"]))
+    return calibrate(row["scale_text"], (row["width_pt"], row["height_pt"]), sheet=row["drawing_number"],
+                     page_index=row["page_index"], ruler=ruler, written=stored + list(written))
+
+
+def checks_summary(cal) -> str:
+    """e.g. 'ruler ok, 2 of 2 written'."""
+    parts = []
+    for c in cal.checks:
+        if c.name == "print_ruler":
+            parts.append("ruler ok" if c.passed else ("ruler BAD" if c.evidence.get("factor") else "no ruler"))
+        elif c.name == "sheet_size" and not c.passed:
+            parts.append("sheet size BAD")
+    w = [c for c in cal.checks if c.name == "written_dimension"]
+    if w:
+        parts.append(f"{sum(c.passed for c in w)} of {len(w)} written")
+    return ", ".join(parts)
 
 
 def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value],
@@ -265,7 +292,8 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
             excs.append(QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"{lift}: plan {sheet}: {e}", sheet=sheet,
                                      evidence={"lift": lift}))
             continue
-        region = fill_region(extract_paths(page), tuple(m["fill_color"]), tuple(m["window"]))
+        paths = extract_paths(page)
+        region = fill_region(paths, tuple(m["fill_color"]), tuple(m["window"]))
         core = region_around(region, seed)
         if core is None:
             excs.append(QtmException("MEAS_CORE_NOT_FOUND", Severity.ERROR,
@@ -273,10 +301,20 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
                                      evidence={"lift": lift}))
             continue
         cm = measure_core(core, seed)
-        # calibrate this sheet against the written outer size of the core
-        cal, cal_excs = calibrate(row["scale_text"], (row["width_pt"], row["height_pt"]), sheet=sheet,
-                                  written=[WrittenDimension(outer_w, cm.outer_w, "text", "core outer width (A1001)"),
-                                           WrittenDimension(outer_h, cm.outer_h, "text", "core outer depth (A1001)")])
+        wx0, wy0, wx1, wy1 = m["window"]
+        cx0, cy0, cx1, cy1 = core.bounds
+        if min(cx0 - wx0, cy0 - wy0, wx1 - cx1, wy1 - cy1) < 0.5:
+            excs.append(QtmException("MEAS_WINDOW_CLIPS", Severity.ERROR,
+                                     f"{lift} ({sheet}): the wall fill reaches the edge of the search window, so part "
+                                     f"of it may be cut off; widen the window in the trial file", sheet=sheet,
+                                     evidence={"lift": lift}))
+        # Calibrate this sheet from independent evidence: sheet size, the printed ruler,
+        # any written checks stored for it (check-dim), and the outer core size written on
+        # the architectural plans. The inner/thickness checks below then test the drawing
+        # against the takeoff, not the scale.
+        cal, cal_excs = sheet_calibration(con, row, page, paths, [
+            WrittenDimension(outer_w, cm.outer_w, "text", "core outer width (A1001)"),
+            WrittenDimension(outer_h, cm.outer_h, "text", "core outer depth (A1001)")])
         excs += [e for e in cal_excs if e.code != "CAL_NOT_VERIFIED"]
         if cal.mm_per_pt is None:
             excs.append(QtmException("MEAS_NO_SCALE", Severity.ERROR,
@@ -288,8 +326,32 @@ def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value]
         lm = LevelMeasure(lift, sheet, (cm.inner_w * k, cm.inner_h * k), (cm.outer_w * k, cm.outer_h * k),
                           {f: t * k for f, t in cm.thickness_pt.items()}, cm.area_pt2 * k * k / 1e6,
                           [(e.face, m["faces"].get(e.face, "?"), e.length_pt * k, e.thickness_pt * k) for e in cm.extras],
-                          cal.status)
+                          cal.status, checks_summary(cal))
         out.append(lm)
+        # thickness along each face (M2): a spread means a nib, recess or merged fill
+        for face, mark in m["faces"].items():
+            rng = cm.thickness_range(face)
+            if face in cm.capped:
+                excs.append(QtmException("MEAS_THICKNESS_CAPPED", Severity.ERROR,
+                                         f"{lift} ({sheet}): {mark} is thicker than the probe reaches; check the plan",
+                                         sheet=sheet, evidence={"lift": lift, "wall": mark}))
+            elif rng and (rng[1] - rng[0]) * k > _tol(values["wall_thk"].value * 1000, ratio):
+                excs.append(QtmException("MEAS_THICKNESS_VARIES", Severity.ERROR,
+                                         f"{lift} ({sheet}): {mark} measures {rng[0] * k:.0f} to {rng[1] * k:.0f} mm "
+                                         f"thick along its length", sheet=sheet, evidence={"lift": lift, "wall": mark}))
+            if cm.gaps(face):
+                excs.append(QtmException("MEAS_FACE_GAP", Severity.WARNING,
+                                         f"{lift} ({sheet}): {mark} has a gap at {cm.gaps(face)} of 9 probe points "
+                                         f"(an opening drawn on the plan?)", sheet=sheet))
+        # pieces past the core must be walls of the same thickness (M3): a column or another
+        # element drawn in the same grey would merge in here
+        for face, mark, length, thk in lm.extras:
+            want_t = values["wall_thk"].value * 1000
+            if abs(thk - want_t) > _tol(want_t, ratio):
+                excs.append(QtmException("MEAS_EXTRA_THICKNESS", Severity.ERROR,
+                                         f"{lift} ({sheet}): the piece past the core on the {mark} side is {thk:.0f} mm "
+                                         f"thick, not {want_t:.0f}; it may not be a wall", sheet=sheet,
+                                         evidence={"lift": lift, **({"wall": mark} if mark != "?" else {"scope": "all"})}))
         # written values vs drawing
         for name, got in (("inner_x", lm.inner_mm[0]), ("inner_y", lm.inner_mm[1]),
                           *((("wall_thk", t) for t in lm.thickness_mm.values()))):
@@ -339,6 +401,7 @@ class OpeningMeasure:
     width_mm: float
     height_mm: float
     sheet: str
+    takeoff_mm: tuple[float, float] | None = None    # the size the takeoff deducts for it
 
 
 def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Value],
@@ -357,11 +420,14 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
     sheet = m["sheet"]
     try:
         row = _sheet(con, sheet, excs)
-        segs = stroked_segments(extract_paths(_page(con, row, {})))
+        page = _page(con, row, {})
+        paths = extract_paths(page)
+        segs = stroked_segments(paths)
     except (LookupError, DocumentChanged) as e:
         return [], [QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"elevation {sheet}: {e}", sheet=sheet,
                                  evidence={"scope": "all"})], values
-    cal, _ = calibrate(row["scale_text"], (row["width_pt"], row["height_pt"]), sheet=sheet)
+    cal, cal_excs = sheet_calibration(con, row, page, paths, [])
+    excs += cal_excs              # e.g. CAL_NOT_VERIFIED: openings are measured on a stated scale only
     if cal.mm_per_pt is None:
         return [], [QtmException("MEAS_NO_SCALE", Severity.ERROR, f"{sheet} has no usable scale", sheet=sheet,
                                  evidence={"scope": "all"})], values
@@ -375,13 +441,26 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
                                  evidence={"scope": "all"})], values
     base_to_lift = {l["base"]: l["name"] for l in spec["lifts"]}
     found: list[OpeningMeasure] = []
+    zx0 = min(x0 for x0, _ in m["walls"].values())
+    zx1 = max(x1 for _, x1 in m["walls"].values())
+    zy0, zy1 = min(at.values()) - 6000 / k, max(at.values())     # top level (plus 6 m) down to the lowest
     for b in crossed_boxes(segs):
+        in_zone = b.x1 >= zx0 and b.x0 <= zx1 and b.y1 >= zy0 and b.y0 <= zy1
         wall = next((w for w, (x0, x1) in m["walls"].items() if x0 <= b.x0 and b.x1 <= x1), None)
         if wall is None:
+            if in_zone:
+                excs.append(QtmException("MEAS_OPENING_UNPLACED", Severity.WARNING,
+                                         f"{sheet}: an opening {b.w * k:.0f} x {b.h * k:.0f} mm at x {b.x0:.0f}-{b.x1:.0f} "
+                                         f"is not inside any wall's range in the trial file; it is not deducted",
+                                         sheet=sheet, bbox=(b.x0, b.y0, b.x1, b.y1)))
             continue
         level = next((n for n, y in at.items() if abs(b.y1 - y) * k <= 30), None)
-        if level is None:
-            continue                       # not standing on a floor: e.g. a penetration
+        if level is None:              # not standing on a floor: e.g. a penetration
+            excs.append(QtmException("MEAS_OPENING_UNPLACED", Severity.WARNING,
+                                     f"{sheet}: an opening {b.w * k:.0f} x {b.h * k:.0f} mm in {wall} does not stand on a "
+                                     f"floor line (a penetration?); it is not deducted", sheet=sheet,
+                                     bbox=(b.x0, b.y0, b.x1, b.y1)))
+            continue
         found.append(OpeningMeasure(wall, base_to_lift.get(level, level), b.w * k, b.h * k, sheet))
     found.sort(key=lambda o: (o.wall, [l["name"] for l in spec["lifts"]].index(o.lift)
                               if o.lift in [l["name"] for l in spec["lifts"]] else 99))
@@ -395,10 +474,21 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
             excs.append(QtmException("MEAS_OPENING_COUNT", Severity.ERROR,
                                      f"{key[0]} {key[1]}: takeoff has {want.get(key, 0)} opening(s), {sheet} shows {got.get(key, 0)}",
                                      sheet=sheet, evidence={"wall": key[0], "lift": key[1]}))
-    # sizes against the takeoff's door size
-    for name, dim in (("door_w", "width_mm"), ("door_h", "height_mm")):
-        sizes = sorted({round(getattr(o, dim)) for o in found})
-        if not sizes or name not in values:
+    # sizes against each opening's own takeoff size (default door_w x door_h)
+    names = {(o["wall"], o["lift"]): (o.get("width", "door_w"), o.get("height", "door_h")) for o in spec["openings"]}
+    for o in found:
+        n = names.get((o.wall, o.lift))
+        if n:
+            o.takeoff_mm = (evaluate(n[0], values).value * 1000, evaluate(n[1], values).value * 1000)
+    groups: dict[str, list[int]] = {}
+    for i, dim in ((0, "width_mm"), (1, "height_mm")):
+        for o in found:
+            n = names.get((o.wall, o.lift))
+            if n:
+                groups.setdefault(n[i], []).append(round(getattr(o, dim)))
+    for name, measured in groups.items():
+        sizes = sorted(set(measured))
+        if name not in values:
             continue
         target = values[name].value * 1000
         off = [s for s in sizes if abs(s - target) > _tol(target, cal.stated.ratio)]
@@ -438,13 +528,28 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
         for e in excs)
     op_status = Status.weakest(Status.VERIFIED if checked else Status.PROVISIONAL,
                                Status(spec.get("openings_status", "Verified")))
-    openings = [Opening(o["wall"], o["lift"], values["door_w"], values["door_h"],
+    openings = [Opening(o["wall"], o["lift"], evaluate(o.get("width", "door_w"), values),
+                        evaluate(o.get("height", "door_h"), values),
                         Value(o["count"], "No.", op_status, spec.get("openings_source", "")))
                 for o in spec["openings"]]
 
     def grade(l):
         g = spec["values"][l["grade"]]
         return g["unit"], values[l["grade"]].status
+
+    # Floor levels (M6). Architectural FFLs stand in for the top of the structural slab
+    # unless the trial gives a set-down per level, e.g. "setdowns": {"rl_l1": "0.05"}.
+    setdowns = spec.get("setdowns", {})
+    for name, expr in setdowns.items():
+        sd, rl = evaluate(expr, values), values[name]
+        values = {**values, name: Value(rl.value - sd.value, rl.unit, Status.weakest(rl.status, sd.status),
+                                        f"{rl.source} less set-down {sd.value:g} ({sd.source})")}
+    if spec.get("levels_are", "FFL") == "FFL":
+        excs.append(QtmException(
+            "QTY_FFL_AS_SSL", Severity.WARNING,
+            "floor levels are architectural FFLs and are used as the top of the structural slab"
+            + (f"; set-downs applied at {', '.join(setdowns)}" if setdowns else
+               "; no slab set-downs are applied at the core (add 'setdowns' to the trial file if any slab is set down)")))
 
     conventions = ["full_height", "to_soffit"] if spec["convention"] == "both" else [spec["convention"]]
     out: list[TrialResult] = []
@@ -489,7 +594,61 @@ def compare_reference(spec: dict, results: list["TrialResult"]) -> list[QtmExcep
     return excs
 
 
-def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir: str | Path, title: str) -> Path:
+def _sha(path: Path) -> str | None:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def code_version() -> str:
+    """The git commit of the QTM code that made a report ('+changes' if files were edited since)."""
+    import subprocess
+    here = Path(__file__).resolve().parent
+    try:
+        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", str(here)], cwd=here, capture_output=True,
+                               text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return (rev + ("+changes" if dirty else "")) if rev else "unknown"
+
+
+def run_stamp(spec_path: str | Path, con: sqlite3.Connection) -> dict:
+    """What a report was made from: time, code, trial and answers files, and every drawing it read."""
+    from datetime import datetime
+    spec_path = Path(spec_path)
+    spec = json.loads(spec_path.read_text())
+    sheets = {v["sheet"] for v in spec["values"].values() if v.get("kind") == "text"}
+    sheets |= set(spec.get("measure", {}).get("plans", {}).values())
+    if spec.get("measure_openings"):
+        sheets.add(spec["measure_openings"]["sheet"])
+    drawings = []
+    for num in sorted(sheets):
+        try:
+            row = store.find_sheet(con, num)
+        except LookupError as e:
+            drawings.append({"sheet": num, "problem": str(e)})
+            continue
+        d = store.document_of(con, row)
+        drawings.append({"sheet": num, "revision": row["revision"], "file": Path(d["path"]).name, "sha256": d["sha256"]})
+    return {"run_at": datetime.now().astimezone().isoformat(timespec="seconds"), "code": code_version(),
+            "trial": spec_path.name, "trial_sha256": _sha(spec_path),
+            "answers": answers_path(spec_path).name, "answers_sha256": _sha(answers_path(spec_path)),
+            "drawings": drawings}
+
+
+def report_trial(spec_path: str | Path, con: sqlite3.Connection, out_dir: str | Path) -> Path:
+    """Run a trial, write its stamped reports, and save the run and its exceptions in the database."""
+    results, excs = run(spec_path, con)
+    stamp = run_stamp(spec_path, con)
+    title = json.loads(Path(spec_path).read_text())["name"]
+    path = write_reports(results, excs, out_dir, title, stamp)
+    store.insert_trial_run(con, stamp, str(path), {r.convention: r.totals for r in results}, excs)
+    return path
+
+
+def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir: str | Path, title: str,
+                  stamp: dict | None = None) -> Path:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "lift_core_concrete.csv", "w", newline="") as fh:
@@ -502,6 +661,14 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
                             f"{x.net_m3:.3f}", x.status.value, x.grade, x.grade_status.value, " ; ".join(x.issues),
                             " ; ".join(x.inputs)])
     md = [f"# {title}", ""]
+    if stamp:
+        md += [f"Run {stamp['run_at']} with QTM code {stamp['code']}. "
+               f"Trial file {stamp['trial']} ({(stamp['trial_sha256'] or '-')[:12]}), "
+               f"answers {stamp['answers']} ({(stamp['answers_sha256'] or 'none')[:12]}).", "",
+               "| Drawing | Rev | File | Fingerprint |", "|---|---|---|---|"]
+        md += [f"| {d['sheet']} | {d.get('revision') or '-'} | {d.get('file', d.get('problem', ''))} | "
+               f"{(d.get('sha256') or '-')[:12]} |" for d in stamp["drawings"]]
+        md.append("")
     for r in results:
         md += [f"## Convention: {r.convention.replace('_', ' ')}", "",
                "| Wall | Lift | Height m | Gross m³ | Openings m³ | Net m³ | Status | Grade |",
@@ -522,12 +689,14 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
             ex = "; ".join(f"{mark} {length:.0f} long" for _, mark, length, _ in lm.extras) or "-"
             th = "/".join(f"{t:.0f}" for t in lm.thickness_mm.values())
             md.append(f"| {lm.lift} | {lm.sheet} | {lm.inner_mm[0]:.0f} × {lm.inner_mm[1]:.0f} | "
-                      f"{lm.outer_mm[0]:.0f} × {lm.outer_mm[1]:.0f} | {th} | {lm.plan_area_m2:.3f} | {ex} | {lm.calibration.value} |")
+                      f"{lm.outer_mm[0]:.0f} × {lm.outer_mm[1]:.0f} | {th} | {lm.plan_area_m2:.3f} | {ex} | {lm.calibration.value} ({lm.calibration_checks}) |")
         md.append("")
     if results and results[0].openings:
-        md += ["## Openings measured from the elevations", "", "| Wall | Lift | Width mm | Height mm | Sheet |",
-               "|---|---|---:|---:|---|"]
-        md += [f"| {o.wall} | {o.lift} | {o.width_mm:.0f} | {o.height_mm:.0f} | {o.sheet} |" for o in results[0].openings]
+        md += ["## Openings measured from the elevations", "",
+               "| Wall | Lift | Measured mm | Deducted mm | Sheet |", "|---|---|---:|---:|---|"]
+        md += [f"| {o.wall} | {o.lift} | {o.width_mm:.0f} × {o.height_mm:.0f} | "
+               + (f"{o.takeoff_mm[0]:.0f} × {o.takeoff_mm[1]:.0f}" if o.takeoff_mm else "-") + f" | {o.sheet} |"
+               for o in results[0].openings]
         md.append("")
     md += ["## Exceptions", ""] + [f"- {e.describe()}" for e in excs] + [""]
     path = out_dir / "lift_core_concrete.md"

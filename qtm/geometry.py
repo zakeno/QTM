@@ -103,10 +103,19 @@ class Extra:
 class CoreMeasure:
     inner: tuple[float, float, float, float]      # shaft bounds
     outer: tuple[float, float, float, float]      # core ring bounds
-    thickness_pt: dict[str, float]                # per face
+    thickness_pt: dict[str, float]                # per face (median of the probes along it)
     area_pt2: float                               # whole region incl. extras
     ring_area_pt2: float
     extras: list[Extra] = field(default_factory=list)
+    samples_pt: dict[str, list[float]] = field(default_factory=dict)   # every probe along each face (0 = gap)
+    capped: list[str] = field(default_factory=list)                    # faces where a probe hit max_thickness_pt
+
+    def thickness_range(self, face: str) -> tuple[float, float] | None:
+        got = [t for t in self.samples_pt.get(face, []) if t > 0]
+        return (min(got), max(got)) if got else None
+
+    def gaps(self, face: str) -> int:
+        return sum(1 for t in self.samples_pt.get(face, []) if t == 0)
 
     @property
     def outer_w(self) -> float:
@@ -125,32 +134,43 @@ class CoreMeasure:
         return self.inner[3] - self.inner[1]
 
 
-def measure_core(poly: Polygon, seed: tuple[float, float], max_thickness_pt: float = 20.0) -> CoreMeasure:
-    """Measure a rectangular core ring around `seed`. Pieces of the region beyond the
-    ring are reported as extras, assigned to the face whose band they continue."""
+PROBE_FRACTIONS = tuple(i / 10 for i in range(1, 10))     # 10 % ... 90 % along each face
+
+
+def measure_core(poly: Polygon, seed: tuple[float, float], max_thickness_pt: float = 60.0) -> CoreMeasure:
+    """Measure a rectangular core ring around `seed`. Each face is probed at nine points
+    along its length, so a nib, recess or merged fill away from the middle shows up as
+    a spread in the samples. Pieces of the region beyond the ring are reported as
+    extras, assigned to the face whose band they continue."""
     hole = next(Polygon(r) for r in poly.interiors if Polygon(r).contains(Point(seed)))
     ix0, iy0, ix1, iy1 = hole.bounds
 
     grown = poly.buffer(1e-6)
 
     # each face: walk outwards from the shaft while the region continues
-    def depth(axis: str, sign: int) -> float:
+    def depth(axis: str, sign: int, frac: float) -> float:
+        def probe(d: float) -> Point:
+            if axis == "x":
+                return Point(ix0 - d if sign < 0 else ix1 + d, iy0 + frac * (iy1 - iy0))
+            return Point(ix0 + frac * (ix1 - ix0), iy0 - d if sign < 0 else iy1 + d)
+        if not grown.contains(probe(1e-3)):
+            return 0.0                                   # a gap in the wall at this point
         lo, hi = 0.0, max_thickness_pt
         for _ in range(40):
             mid = (lo + hi) / 2
-            if axis == "x":
-                x = ix0 - mid if sign < 0 else ix1 + mid
-                probe = Point(x, (iy0 + iy1) / 2)
-            else:
-                y = iy0 - mid if sign < 0 else iy1 + mid
-                probe = Point((ix0 + ix1) / 2, y)
-            if grown.contains(probe):
+            if grown.contains(probe(mid)):
                 lo = mid
             else:
                 hi = mid
         return lo
 
-    t = {"left": depth("x", -1), "right": depth("x", 1), "top": depth("y", -1), "bottom": depth("y", 1)}
+    faces = {"left": ("x", -1), "right": ("x", 1), "top": ("y", -1), "bottom": ("y", 1)}
+    samples = {f: [depth(a, sg, fr) for fr in PROBE_FRACTIONS] for f, (a, sg) in faces.items()}
+    capped = [f for f, v in samples.items() if max(v) >= max_thickness_pt - 1e-3]
+    t = {}
+    for f, v in samples.items():
+        got = sorted(x for x in v if x > 0)
+        t[f] = got[len(got) // 2] if got else 0.0
     outer = (ix0 - t["left"], iy0 - t["top"], ix1 + t["right"], iy1 + t["bottom"])
     core_box = box(*outer)
     ring = poly.intersection(core_box)
@@ -176,7 +196,7 @@ def measure_core(poly: Polygon, seed: tuple[float, float], max_thickness_pt: flo
         horizontal = (x1 - x0) >= (y1 - y0)
         length = (x1 - x0) if horizontal else (y1 - y0)
         extras.append(Extra(face, length, g.area / length, (x0, y0, x1, y1)))
-    return CoreMeasure((ix0, iy0, ix1, iy1), outer, t, poly.area, ring.area, extras)
+    return CoreMeasure((ix0, iy0, ix1, iy1), outer, t, poly.area, ring.area, extras, samples, capped)
 
 
 # ---------------------------------------------------------------- elevations

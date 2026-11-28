@@ -152,3 +152,6 @@ def test_lift_core_trial_with_operator_answers(tmp_path):
         assert {lr.status for lr in r.lifts} == {Status.VERIFIED}
     assert sum(full.totals.values()) == pytest.approx(44.346, abs=0.001)
     assert sum(soffit.totals.values()) == pytest.approx(39.875, abs=0.001)
+    # no thickness spread, clipped window, odd extra, unplaced opening or other error on these drawings
+    assert {e.code for e in excs} <= {"MEAS_OPENING_SIZE", "REF_DIFFERS", "CAL_NOT_VERIFIED", "QTY_FFL_AS_SSL"}
+    assert all(m.calibration_checks == "ruler ok, 2 of 2 written" for m in full.measures)

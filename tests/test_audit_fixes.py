@@ -159,3 +159,87 @@ def test_h3_answer_goes_stale_when_the_trial_value_changes(tmp_path):
     _, spec = _trial(tmp_path, value=0.5)          # ... but adopting the answer is fine
     values, excs = load_values(spec, con, load_answers(p))
     assert values["slab"].status is Status.VERIFIED and not excs
+
+
+# ================================================================ medium findings
+
+def test_m7_reingest_keeps_written_checks_and_resolutions(tmp_path):
+    from qtm.ingest import check_written_dimension
+    from qtm.pdf_source import PT_TO_MM
+    from qtm.scale import WrittenDimension
+    con = store.connect(tmp_path / "p.sqlite")
+    pdf = _package(tmp_path, "a.pdf", "2", ("1", "2"))
+    ingest(con, pdf, "structural")
+    w = 2500 / 100 / PT_TO_MM
+    check_written_dimension(con, "S6.02", WrittenDimension(2500, w, "operator", "core width"))
+    check_written_dimension(con, "S6.02", WrittenDimension(2500, w, "operator", "core width again"))
+    con.execute("UPDATE exceptions SET state='resolved', resolution='checked by hand' WHERE code='TB_CROSSCHECK_MISSING'")
+    resolved_before = con.execute("SELECT COUNT(*) FROM exceptions WHERE state='resolved'").fetchone()[0]
+    ingest(con, pdf, "structural")                        # same file again
+    sheet = store.find_sheet(con, "S6.02")
+    cal = store.current_calibration(con, sheet["id"])
+    assert cal["status"] == "Verified"                    # the operator's checks survived
+    history = [r["status"] for r in con.execute("SELECT status FROM calibrations WHERE sheet_id=? ORDER BY id",
+                                                (sheet["id"],))]
+    assert history == ["Provisional", "Provisional", "Verified", "Verified"]
+    assert con.execute("SELECT COUNT(*) FROM exceptions WHERE state='resolved'").fetchone()[0] == resolved_before
+
+
+def test_m2_thickness_probed_along_the_face():
+    from shapely.geometry import box as sbox
+    from qtm.geometry import measure_core
+    ring = sbox(0, 0, 100, 100).difference(sbox(10, 10, 90, 90))
+    cm = measure_core(ring, (50, 50))
+    assert cm.thickness_range("top") == pytest.approx((10, 10)) and not cm.capped and cm.gaps("top") == 0
+    nib = ring.union(sbox(20, -5, 30, 0))                 # a nib on the top face, away from the middle
+    cm = measure_core(nib, (50, 50))
+    assert cm.thickness_pt["top"] == pytest.approx(10)    # median ignores it ...
+    assert cm.thickness_range("top") == pytest.approx((10, 15))   # ... but the spread shows it
+    pocket = ring.difference(sbox(45, 89, 75, 95))        # a pocket open to the shaft in the bottom wall
+    cm = measure_core(pocket, (50, 50))
+    assert cm.inner_h == pytest.approx(85)                # shows as a shaft size the written check rejects
+
+
+def _mini_trial(tmp_path, con, **extra):
+    from qtm.trial import record_answer
+    vals = {"wall_thk": 0.2, "inner_x": 2.0, "inner_y": 2.0, "door_w": 1.0, "door_h": 2.0, "wide_w": 1.5,
+            "rl_a": 0.0, "rl_b": 3.0, "rl_c": 6.0, "grade": 0, "sd_b": 0.05}
+    spec = {"name": "mini", "convention": "full_height",
+            "values": {k: {"value": v, "unit": "N40" if k == "grade" else "m", "sheet": "OP", "kind": "operator"}
+                       for k, v in vals.items()},
+            "pieces": [{"mark": "W1", "length": "inner_x", "thk": "wall_thk"}],
+            "lifts": [{"name": "L1", "base": "rl_a", "top": "rl_b", "grade": "grade"},
+                      {"name": "L2", "base": "rl_b", "top": "rl_c", "grade": "grade"}],
+            "openings": [{"wall": "W1", "lift": "L1", "count": 1},
+                         {"wall": "W1", "lift": "L2", "count": 1, "width": "wide_w"}], **extra}
+    p = tmp_path / "mini.json"
+    p.write_text(json.dumps(spec))
+    for k, v in vals.items():
+        record_answer(p, con, k, v, "test")
+    return p
+
+
+def test_m5_m6_opening_sizes_and_setdowns(tmp_path):
+    from qtm.trial import run
+    con = store.connect(":memory:")
+    results, excs = run(_mini_trial(tmp_path, con), con)
+    by = {x.lift: x for x in results[0].lifts}
+    assert by["L1"].openings_m3 == pytest.approx(1.0 * 2.0 * 0.2)      # default door_w x door_h
+    assert by["L2"].openings_m3 == pytest.approx(1.5 * 2.0 * 0.2)      # its own width
+    assert any(e.code == "QTY_FFL_AS_SSL" and "no slab set-downs" in e.message for e in excs)
+    results, excs = run(_mini_trial(tmp_path, con, setdowns={"rl_b": "sd_b"}), con)
+    by = {x.lift: x for x in results[0].lifts}
+    assert (by["L1"].height_m, by["L2"].height_m) == (pytest.approx(2.95), pytest.approx(3.05))
+    assert any(e.code == "QTY_FFL_AS_SSL" and "rl_b" in e.message for e in excs)
+
+
+def test_m8_report_is_stamped_and_run_saved(tmp_path):
+    from qtm.trial import report_trial
+    con = store.connect(tmp_path / "p.sqlite")
+    path = report_trial(_mini_trial(tmp_path, con), con, tmp_path / "out")
+    text = path.read_text()
+    assert "Run 20" in text and "with QTM code" in text and "mini.answers.json (" in text
+    run_row = con.execute("SELECT * FROM trial_runs").fetchone()
+    assert run_row["trial"] == "mini.json" and run_row["trial_sha256"]
+    codes = [r["code"] for r in con.execute("SELECT code FROM trial_exceptions WHERE run_id=?", (run_row["id"],))]
+    assert "QTY_FFL_AS_SSL" in codes

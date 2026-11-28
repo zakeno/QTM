@@ -103,6 +103,26 @@ CREATE TABLE IF NOT EXISTS exceptions (
     resolution TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trial_runs (
+    id INTEGER PRIMARY KEY,
+    trial TEXT NOT NULL,
+    trial_sha256 TEXT,
+    answers_sha256 TEXT,
+    code TEXT NOT NULL,
+    run_at TEXT NOT NULL,
+    report_path TEXT NOT NULL,
+    totals_json TEXT NOT NULL,
+    drawings_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trial_exceptions (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES trial_runs(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    message TEXT NOT NULL,
+    drawing_number TEXT,
+    evidence_json TEXT NOT NULL
+);
 """
 
 
@@ -120,7 +140,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def upsert_document(con: sqlite3.Connection, path: str, sha256: str, role: str, page_count: int) -> int:
-    """Re-ingesting the same file replaces everything derived from it."""
+    """Re-ingesting the same file rebuilds everything derived from it (ingest carries the
+    calibration history and resolved exceptions over; see ingest._snapshot)."""
     con.execute("DELETE FROM documents WHERE sha256 = ?", (sha256,))
     cur = con.execute(
         "INSERT INTO documents(path, sha256, role, page_count, ingested_at) VALUES (?,?,?,?,?)",
@@ -170,6 +191,16 @@ def insert_calibration(con: sqlite3.Connection, sheet_id: int, cal: Calibration)
     return int(cur.lastrowid)
 
 
+def copy_calibration(con: sqlite3.Connection, sheet_id: int, row: dict) -> int:
+    """Carry a stored calibration over to a re-ingested sheet, keeping its original time."""
+    cur = con.execute(
+        """INSERT INTO calibrations(sheet_id, view, stated_text, stated_kind, ratio, mm_per_pt, status,
+               checks_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
+        (sheet_id, row["view"], row["stated_text"], row["stated_kind"], row["ratio"], row["mm_per_pt"],
+         row["status"], row["checks_json"], row["created_at"]))
+    return int(cur.lastrowid)
+
+
 def insert_exceptions(con: sqlite3.Connection, document_id: int | None, excs: list[QtmException]) -> None:
     con.executemany(
         """INSERT INTO exceptions(document_id, code, severity, message, drawing_number, page_index,
@@ -177,6 +208,23 @@ def insert_exceptions(con: sqlite3.Connection, document_id: int | None, excs: li
         [(document_id, e.code, e.severity.value, e.message, e.sheet, e.page_index,
           json.dumps(e.bbox) if e.bbox else None, json.dumps(e.evidence, default=str), _now())
          for e in excs])
+
+
+def insert_trial_run(con: sqlite3.Connection, stamp: dict, report_path: str, totals: dict,
+                     excs: list[QtmException]) -> int:
+    """Keep a record of every trial run and the exceptions it raised, next to the drawings."""
+    with con:
+        cur = con.execute(
+            """INSERT INTO trial_runs(trial, trial_sha256, answers_sha256, code, run_at, report_path, totals_json,
+                   drawings_json) VALUES (?,?,?,?,?,?,?,?)""",
+            (stamp["trial"], stamp["trial_sha256"], stamp["answers_sha256"], stamp["code"], stamp["run_at"],
+             report_path, json.dumps(totals), json.dumps(stamp["drawings"])))
+        run_id = int(cur.lastrowid)
+        con.executemany(
+            """INSERT INTO trial_exceptions(run_id, code, severity, message, drawing_number, evidence_json)
+               VALUES (?,?,?,?,?,?)""",
+            [(run_id, e.code, e.severity.value, e.message, e.sheet, json.dumps(e.evidence, default=str)) for e in excs])
+    return run_id
 
 
 def current_calibration(con: sqlite3.Connection, sheet_id: int, view: str = "sheet") -> sqlite3.Row | None:

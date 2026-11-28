@@ -62,6 +62,16 @@ Safety rules (from the 2026-11-29 audit):
   ingested, its sheets supersede older revisions. A newer package with an older revision is refused.
 - Any error about a wall or lift (missing plan, opening count, negative height and so on) makes that result
   Unresolved, so it can't enter the Verified total.
+- Plans are calibrated from the stated scale, sheet size, the printed ruler, any `check-dim` checks you stored, and
+  the written core size. Re-ingesting the same PDF keeps those checks and any exceptions you resolved.
+- Each wall face is probed at nine points. A thickness that varies, a fill that reaches the search window's edge,
+  or a piece past the core that is not wall-thick is an error on that wall and lift.
+- Openings on the elevations that can't be placed on a wall and floor are reported (not deducted). Each opening
+  in the trial file may give its own `width`/`height`; the default is `door_w` x `door_h`.
+- Floor levels are architectural FFLs used as the top of the structural slab. The report says so, and a
+  `setdowns` entry (e.g. `{"rl_l1": "0.05"}`) lowers a level where a slab is set down.
+- Every report states its run time, code commit, trial and answers files, and each drawing's revision and
+  fingerprint. Each run and its exceptions are saved in the database (`trial_runs`, `trial_exceptions`).
 
 ## Tests
 

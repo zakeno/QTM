@@ -35,6 +35,7 @@ def ingest(con: sqlite3.Connection, pdf_path: str | Path, role: str,
     doc = open_readonly(pdf_path)
     geometry_for = geometry_for or set()
     with con:
+        prior = _snapshot(con, sha)       # re-ingesting the same file keeps its history
         doc_id = store.upsert_document(con, str(pdf_path), sha, role, doc.page_count)
         result = IngestResult(document_id=doc_id)
         sheet_ids: dict[int, int] = {}
@@ -58,8 +59,12 @@ def ingest(con: sqlite3.Connection, pdf_path: str | Path, role: str,
                 store.insert_paths(con, sid, paths)
                 ruler = find_print_ruler(spans, stroked_segments(paths))
 
+            old_cals = prior["calibrations"].get(i, [])
+            for row in old_cals:               # history first, so the new row stays current
+                store.copy_calibration(con, sid, row)
+            written = written_checks(next((r for r in reversed(old_cals) if r["view"] == "sheet"), None))
             cal, cal_excs = calibrate(rec.scale_text, size, sheet=rec.drawing_number,
-                                      page_index=i, ruler=ruler)
+                                      page_index=i, ruler=ruler, written=written)
             store.insert_calibration(con, sid, cal)
             excs += cal_excs
             result.sheets.append(rec)
@@ -70,7 +75,35 @@ def ingest(con: sqlite3.Connection, pdf_path: str | Path, role: str,
         for rec in result.sheets:  # package checks may downgrade a sheet
             store.update_register_status(con, sheet_ids[rec.page_index], rec.status.value)
         store.insert_exceptions(con, doc_id, list(result.exceptions))
+        for e in prior["exceptions"]:        # keep what the operator resolved (or a check superseded)
+            con.execute("""UPDATE exceptions SET state = ?, resolution = ?
+                           WHERE document_id = ? AND page_index IS ? AND code = ? AND message = ? AND state = 'open'""",
+                        (e["state"], e["resolution"], doc_id, e["page_index"], e["code"], e["message"]))
     return result
+
+
+def _snapshot(con: sqlite3.Connection, sha: str) -> dict:
+    """Calibrations (per page) and non-open exception states of an earlier ingest of the same file."""
+    out: dict = {"calibrations": {}, "exceptions": []}
+    d = con.execute("SELECT id FROM documents WHERE sha256 = ?", (sha,)).fetchone()
+    if d is None:
+        return out
+    for r in con.execute("""SELECT c.*, s.page_index FROM calibrations c JOIN sheets s ON s.id = c.sheet_id
+                            WHERE s.document_id = ? ORDER BY c.id""", (d["id"],)):
+        out["calibrations"].setdefault(r["page_index"], []).append(dict(r))
+    out["exceptions"] = [dict(r) for r in con.execute(
+        "SELECT page_index, code, message, state, resolution FROM exceptions WHERE document_id = ? AND state != 'open'",
+        (d["id"],))]
+    return out
+
+
+def written_checks(calibration_row) -> list[WrittenDimension]:
+    """The written-dimension checks recorded in a stored calibration (e.g. from check-dim)."""
+    if calibration_row is None:
+        return []
+    return [WrittenDimension(c["evidence"]["written_mm"], c["evidence"]["measured_pt"], c["evidence"]["source"],
+                             c["evidence"].get("reference", ""))
+            for c in json.loads(calibration_row["checks_json"]) if c["name"] == "written_dimension"]
 
 
 def check_written_dimension(con: sqlite3.Connection, drawing_number: str, dim: WrittenDimension,
@@ -82,15 +115,11 @@ def check_written_dimension(con: sqlite3.Connection, drawing_number: str, dim: W
     """
     sheet = store.find_sheet(con, drawing_number)
     previous = store.current_calibration(con, sheet["id"], view)
-    written: list[WrittenDimension] = []
+    written = written_checks(previous)
     ruler = None
     if previous is not None:
         for c in json.loads(previous["checks_json"]):
-            if c["name"] == "written_dimension":
-                ev = c["evidence"]
-                written.append(WrittenDimension(ev["written_mm"], ev["measured_pt"], ev["source"],
-                                                ev.get("reference", "")))
-            elif c["name"] == "print_ruler":
+            if c["name"] == "print_ruler":
                 ruler = CheckResult(**c)
     written.append(dim)
     cal, excs = calibrate(sheet["scale_text"], (sheet["width_pt"], sheet["height_pt"]),

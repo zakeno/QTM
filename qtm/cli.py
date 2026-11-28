@@ -67,13 +67,8 @@ def _cmd_check_dim(a: argparse.Namespace) -> int:
 
 
 def _cmd_trial(a: argparse.Namespace) -> int:
-    import json as _json
-
-    from .trial import run, write_reports
-    con = store.connect(a.db)
-    results, excs = run(a.spec, con)
-    title = _json.loads(open(a.spec).read())["name"]
-    path = write_reports(results, excs, a.out, title)
+    from .trial import report_trial
+    path = report_trial(a.spec, store.connect(a.db), a.out)
     print(path.read_text())
     return 0
 
@@ -91,13 +86,11 @@ def _cmd_questions(a: argparse.Namespace) -> int:
 
 
 def _cmd_review(a: argparse.Namespace) -> int:
-    from .trial import review, run, write_reports
+    from .trial import report_trial, review
     con = store.connect(a.db)
     n = review(a.spec, con)
     if n:
-        import json as _json
-        results, excs = run(a.spec, con)
-        path = write_reports(results, excs, a.out, _json.loads(open(a.spec).read())["name"])
+        path = report_trial(a.spec, con, a.out)
         print(f"\n{n} answer(s) saved. Report updated: {path}")
     return 0
 
