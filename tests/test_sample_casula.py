@@ -99,3 +99,27 @@ def test_lift_core_trial(tmp_path):
     assert diffs == {("CW1", "PIT"), ("CW2", "PIT"), ("CW1", "RT-TOP"), ("CW2", "RT-TOP")}
     assert not [e for e in excs if e.code == "REF_MISSING"]
     assert sum(soffit.totals.values()) == pytest.approx(39.894, abs=0.001)
+
+
+@pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
+def test_lift_core_measured_from_plans(tmp_path):
+    """The code finds the core on every S6 plan itself and measures it."""
+    from qtm.trial import prepare
+    c = store.connect(tmp_path / "m.sqlite")
+    ingest(c, STRUCT, "structural")
+    ingest(c, ARCH, "architectural")
+    spec, values, excs, measures = prepare(Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json", c)
+    assert [m.lift for m in measures] == ["PIT", "GF", "L1", "L2", "L3", "L4", "L5", "RT-TOP"]
+    for m in measures:
+        assert m.inner_mm == (pytest.approx(2100, abs=3), pytest.approx(2350, abs=3))
+        assert all(t == pytest.approx(200, abs=3) for t in m.thickness_mm.values())
+        assert m.calibration.value == "Verified"
+    extras = {m.lift: sorted((mark, round(length)) for _, mark, length, _ in m.extras) for m in measures}
+    assert extras == {"PIT": [("CW2", 1803)], "GF": [("CW2", 1803)], "L1": [], "L2": [],
+                      "L3": [("CW1", 639), ("CW2", 639)], "L4": [("CW1", 639), ("CW2", 639)],
+                      "L5": [("CW1", 639), ("CW2", 639)], "RT-TOP": []}
+    # the drawing disagrees with the manual takeoff's 1.78 tail and 0.65 extensions: both become questions
+    assert values["tail_cw2"].status.value == "Unresolved"
+    assert values["ext_l3_rt"].status.value == "Unresolved"
+    assert not [e for e in excs if e.code in ("MEAS_UNMODELLED_WALL", "MEAS_PIECE_NOT_ON_DRAWING",
+                                              "MEAS_WRITTEN_DIFFERS", "MEAS_CORE_NOT_FOUND")]

@@ -294,14 +294,36 @@
    "unit": "m",
    "sheet": "OPERATOR",
    "kind": "operator",
-   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': CW2 tail past CW4, pit to L1"
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': CW2 tail past CW4, pit to L1",
+   "look": [
+    "S6.01",
+    "S6.02",
+    "A0501",
+    "A0502",
+    "A0401",
+    "A0402"
+   ],
+   "keywords": [
+    "WALL SETOUT"
+   ]
   },
   "ext_l3_rt": {
    "value": 0.65,
    "unit": "m",
    "sheet": "OPERATOR",
    "kind": "operator",
-   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': CW1 and CW2 extension past CW4, L3 to RT"
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': CW1 and CW2 extension past CW4, L3 to RT",
+   "look": [
+    "S6.05",
+    "S6.06",
+    "S6.07",
+    "A0504",
+    "A0505",
+    "A0506"
+   ],
+   "keywords": [
+    "WALL SETOUT"
+   ]
   }
  },
  "pieces": [
@@ -495,6 +517,40 @@
     "L5": 1.205,
     "RT-TOP": 1.272
    }
+  }
+ },
+ "measure": {
+  "note": "Walls under each slab are drawn as grey fills on that slab's GA plan, so a lift's walls are measured on the plan of the slab above it.",
+  "fill_color": [
+   0.8,
+   0.8,
+   0.8
+  ],
+  "window": [
+   600,
+   650,
+   900,
+   880
+  ],
+  "seed": [
+   714,
+   772
+  ],
+  "faces": {
+   "top": "CW1",
+   "bottom": "CW2",
+   "left": "CW3",
+   "right": "CW4"
+  },
+  "plans": {
+   "PIT": "S6.01",
+   "GF": "S6.02",
+   "L1": "S6.03",
+   "L2": "S6.04",
+   "L3": "S6.05",
+   "L4": "S6.06",
+   "L5": "S6.07",
+   "RT-TOP": "S6.08"
   }
  }
 }

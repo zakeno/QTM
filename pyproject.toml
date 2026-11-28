@@ -3,7 +3,7 @@ name = "qtm"
 version = "0.1.0"
 description = "Local, AI-assisted quantity takeoff for reinforced concrete from 2D PDF drawings"
 requires-python = ">=3.11"
-dependencies = ["pymupdf>=1.24"]
+dependencies = ["pymupdf>=1.24", "shapely>=2.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

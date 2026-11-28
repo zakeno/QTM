@@ -1,0 +1,179 @@
+"""Measuring wall outlines from filled vector regions on plans.
+
+CAD exports draw a hatched/solid wall as one or more filled paths, often
+triangulated (each rectangle = two triangles in one path). Here those fills
+are rebuilt into clean polygons, the region around a seed point is picked
+out, and a rectilinear core (a ring of walls around a shaft) is measured:
+inner shaft size, wall thickness per side, and any wall pieces that run on
+past the core (tails / extensions).
+
+All measurements here are in sheet points; callers convert with a sheet's
+calibration. Nothing here decides what a wall *is* - the operator/trial
+names the core faces (e.g. top = CW1).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from shapely.geometry import MultiPolygon, Point, Polygon, box
+from shapely.ops import unary_union
+
+from .pdf_source import VectorPath
+
+MERGE_TOL_PT = 0.05     # closes hairline gaps between touching fills (0.002 mm on paper)
+
+
+def _bezier(p0, p1, p2, p3, n=8):
+    out = []
+    for i in range(1, n + 1):
+        t = i / n
+        a, b, c, d = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3
+        out.append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
+    return out
+
+
+def path_polygons(path: VectorPath) -> list[Polygon]:
+    """Split a filled path into its subpaths and return them as valid polygons."""
+    polys: list[Polygon] = []
+    cur: list[tuple[float, float]] = []
+
+    def flush():
+        if len(cur) >= 3:
+            p = Polygon(cur).buffer(0)
+            if not p.is_empty:
+                polys.extend(p.geoms if isinstance(p, MultiPolygon) else [p])
+        cur.clear()
+
+    for it in path.items:
+        if it.op in ("re", "qu"):
+            flush()
+            cur.extend(it.points)
+            flush()
+            continue
+        start = it.points[0] if it.points else None
+        if cur and start is not None and (abs(start[0] - cur[-1][0]) > 1e-6 or abs(start[1] - cur[-1][1]) > 1e-6):
+            flush()
+        if not cur and start is not None:
+            cur.append(start)
+        if it.op == "l":
+            cur.append(it.points[1])
+        elif it.op == "c":
+            cur.extend(_bezier(*it.points))
+    flush()
+    return polys
+
+
+def fill_region(paths: list[VectorPath], fill_color: tuple[float, ...],
+                window: tuple[float, float, float, float] | None = None, color_tol: float = 0.01):
+    """Union of all fills of one colour (optionally inside a window), touching pieces merged."""
+    win = box(*window) if window else None
+    polys = []
+    for p in paths:
+        if "f" not in p.kind or p.fill_color is None or len(p.fill_color) != len(fill_color):
+            continue
+        if any(abs(a - b) > color_tol for a, b in zip(p.fill_color, fill_color)):
+            continue
+        if win is not None and not win.intersects(box(*p.bbox)):
+            continue
+        polys.extend(path_polygons(p))
+    if not polys:
+        return Polygon()
+    return unary_union([q.buffer(MERGE_TOL_PT, join_style="mitre") for q in polys]).buffer(
+        -MERGE_TOL_PT, join_style="mitre")
+
+
+def region_around(region, seed: tuple[float, float]) -> Polygon | None:
+    """The polygon that encloses the seed point inside one of its holes (a core around a shaft)."""
+    pt = Point(seed)
+    for g in getattr(region, "geoms", [region]):
+        if isinstance(g, Polygon) and Polygon(g.exterior).contains(pt) and not g.contains(pt):
+            return g
+    return None
+
+
+@dataclass
+class Extra:
+    face: str               # core face it continues: top / bottom / left / right
+    length_pt: float        # along the wall
+    thickness_pt: float
+    bbox: tuple[float, float, float, float]
+
+
+@dataclass
+class CoreMeasure:
+    inner: tuple[float, float, float, float]      # shaft bounds
+    outer: tuple[float, float, float, float]      # core ring bounds
+    thickness_pt: dict[str, float]                # per face
+    area_pt2: float                               # whole region incl. extras
+    ring_area_pt2: float
+    extras: list[Extra] = field(default_factory=list)
+
+    @property
+    def outer_w(self) -> float:
+        return self.outer[2] - self.outer[0]
+
+    @property
+    def outer_h(self) -> float:
+        return self.outer[3] - self.outer[1]
+
+    @property
+    def inner_w(self) -> float:
+        return self.inner[2] - self.inner[0]
+
+    @property
+    def inner_h(self) -> float:
+        return self.inner[3] - self.inner[1]
+
+
+def measure_core(poly: Polygon, seed: tuple[float, float], max_thickness_pt: float = 20.0) -> CoreMeasure:
+    """Measure a rectangular core ring around `seed`. Pieces of the region beyond the
+    ring are reported as extras, assigned to the face whose band they continue."""
+    hole = next(Polygon(r) for r in poly.interiors if Polygon(r).contains(Point(seed)))
+    ix0, iy0, ix1, iy1 = hole.bounds
+
+    grown = poly.buffer(1e-6)
+
+    # each face: walk outwards from the shaft while the region continues
+    def depth(axis: str, sign: int) -> float:
+        lo, hi = 0.0, max_thickness_pt
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            if axis == "x":
+                x = ix0 - mid if sign < 0 else ix1 + mid
+                probe = Point(x, (iy0 + iy1) / 2)
+            else:
+                y = iy0 - mid if sign < 0 else iy1 + mid
+                probe = Point((ix0 + ix1) / 2, y)
+            if grown.contains(probe):
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    t = {"left": depth("x", -1), "right": depth("x", 1), "top": depth("y", -1), "bottom": depth("y", 1)}
+    outer = (ix0 - t["left"], iy0 - t["top"], ix1 + t["right"], iy1 + t["bottom"])
+    core_box = box(*outer)
+    ring = poly.intersection(core_box)
+    rest = poly.difference(core_box)
+    extras: list[Extra] = []
+    for g in getattr(rest, "geoms", [rest]):
+        if g.is_empty:
+            continue
+        x0, y0, x1, y1 = g.bounds
+        if min(x1 - x0, y1 - y0) < 0.2:      # slivers left by float noise along the core edge
+            continue
+        cy, cx = (y0 + y1) / 2, (x0 + x1) / 2
+        if outer[1] - 1 <= cy <= outer[1] + t["top"] + 1:
+            face = "top"
+        elif outer[3] - t["bottom"] - 1 <= cy <= outer[3] + 1:
+            face = "bottom"
+        elif outer[0] - 1 <= cx <= outer[0] + t["left"] + 1:
+            face = "left"
+        elif outer[2] - t["right"] - 1 <= cx <= outer[2] + 1:
+            face = "right"
+        else:
+            face = "detached"
+        horizontal = (x1 - x0) >= (y1 - y0)
+        length = (x1 - x0) if horizontal else (y1 - y0)
+        extras.append(Extra(face, length, g.area / length, (x0, y0, x1, y1)))
+    return CoreMeasure((ix0, iy0, ix1, iy1), outer, t, poly.area, ring.area, extras)

@@ -124,11 +124,124 @@ class TrialResult:
     convention: str
     lifts: list[LiftResult]
     totals: dict[str, float]
+    measures: list = field(default_factory=list)
+
+
+@dataclass
+class LevelMeasure:
+    lift: str
+    sheet: str
+    inner_mm: tuple[float, float]
+    outer_mm: tuple[float, float]
+    thickness_mm: dict[str, float]
+    plan_area_m2: float
+    extras: list[tuple[str, str, float, float]]   # (face, mark, length_mm, thickness_mm)
+    calibration: Status
+
+
+def _tol(written_mm: float, ratio: float) -> float:
+    from .scale import WRITTEN_TOL_PAPER_MM, WRITTEN_TOL_REL
+    return max(WRITTEN_TOL_REL * written_mm, WRITTEN_TOL_PAPER_MM * ratio)
+
+
+def measure_levels(spec: dict, con: sqlite3.Connection, values: dict[str, Value],
+                   answers: dict) -> tuple[list[LevelMeasure], list[QtmException], dict[str, Value]]:
+    """Measure the core on each lift's plan, check it against the written values, and
+    downgrade any input the drawing disagrees with (unless the operator has answered it)."""
+    from .geometry import fill_region, measure_core, region_around
+    from .pdf_source import extract_paths
+    from .scale import WrittenDimension, calibrate
+
+    m = spec.get("measure")
+    if not m:
+        return [], [], values
+    excs: list[QtmException] = []
+    out: list[LevelMeasure] = []
+    values = dict(values)
+    seed = tuple(m["seed"])
+    disagree: dict[str, list[str]] = {}
+    outer_w = evaluate("inner_x + 2*wall_thk", values).value * 1000
+    outer_h = evaluate("inner_y + 2*wall_thk", values).value * 1000
+    docs: dict = {}
+    for lift, sheet in m["plans"].items():
+        try:
+            row = store.find_sheet(con, sheet)
+        except LookupError:
+            excs.append(QtmException("MEAS_SHEET_MISSING", Severity.ERROR, f"{lift}: plan {sheet} not in register", sheet=sheet))
+            continue
+        path = con.execute("SELECT path FROM documents WHERE id=?", (row["document_id"],)).fetchone()["path"]
+        doc = docs.setdefault(path, open_readonly(path))
+        region = fill_region(extract_paths(doc[row["page_index"]]), tuple(m["fill_color"]), tuple(m["window"]))
+        core = region_around(region, seed)
+        if core is None:
+            excs.append(QtmException("MEAS_CORE_NOT_FOUND", Severity.ERROR,
+                                     f"{lift}: no wall ring found around the shaft on {sheet}", sheet=sheet))
+            continue
+        cm = measure_core(core, seed)
+        # calibrate this sheet against the written outer size of the core
+        cal, cal_excs = calibrate(row["scale_text"], (row["width_pt"], row["height_pt"]), sheet=sheet,
+                                  written=[WrittenDimension(outer_w, cm.outer_w, "text", "core outer width (A1001)"),
+                                           WrittenDimension(outer_h, cm.outer_h, "text", "core outer depth (A1001)")])
+        excs += [e for e in cal_excs if e.code != "CAL_NOT_VERIFIED"]
+        if cal.mm_per_pt is None:
+            continue
+        k = cal.mm_per_pt
+        ratio = cal.stated.ratio
+        lm = LevelMeasure(lift, sheet, (cm.inner_w * k, cm.inner_h * k), (cm.outer_w * k, cm.outer_h * k),
+                          {f: t * k for f, t in cm.thickness_pt.items()}, cm.area_pt2 * k * k / 1e6,
+                          [(e.face, m["faces"].get(e.face, "?"), e.length_pt * k, e.thickness_pt * k) for e in cm.extras],
+                          cal.status)
+        out.append(lm)
+        # written values vs drawing
+        for name, got in (("inner_x", lm.inner_mm[0]), ("inner_y", lm.inner_mm[1]),
+                          *((("wall_thk", t) for t in lm.thickness_mm.values()))):
+            want = values[name].value * 1000
+            if abs(got - want) > _tol(want, ratio):
+                excs.append(QtmException("MEAS_WRITTEN_DIFFERS", Severity.ERROR,
+                                         f"{lift} ({sheet}): {name} written {want:.0f} mm, measured {got:.1f} mm", sheet=sheet))
+        # tails / extensions vs the takeoff's wall pieces
+        pieces = [p for p in spec["pieces"] if p.get("part", "core") != "core" and lift in p.get("lifts", [])]
+        matched: set[int] = set()
+        for face, mark, length, thk in lm.extras:
+            cand = [i for i, p in enumerate(pieces) if p["mark"] == mark and i not in matched]
+            if not cand:
+                excs.append(QtmException("MEAS_UNMODELLED_WALL", Severity.ERROR,
+                                         f"{lift} ({sheet}): {mark} continues {length:.0f} mm past the core on the drawing, "
+                                         f"but the takeoff has no piece for it", sheet=sheet))
+                continue
+            i = cand[0]
+            matched.add(i)
+            name = pieces[i]["length"]
+            want = values[name].value * 1000 if name in values else evaluate(name, values).value * 1000
+            if abs(length - want) > _tol(want, ratio):
+                msg = f"{lift} ({sheet}): {mark} {pieces[i].get('part')} is {want:.0f} mm in the takeoff, measured {length:.0f} mm"
+                if name in values and name not in answers:
+                    disagree.setdefault(name, []).append(f"{length:.0f} mm on {sheet}")
+                excs.append(QtmException("MEAS_LENGTH_DIFFERS",
+                                         Severity.INFO if name in answers else Severity.ERROR, msg, sheet=sheet,
+                                         evidence={"lift": lift, "mark": mark, "takeoff_mm": want, "measured_mm": round(length, 1)}))
+        for i, p in enumerate(pieces):
+            if i not in matched:
+                excs.append(QtmException("MEAS_PIECE_NOT_ON_DRAWING", Severity.ERROR,
+                                         f"{lift} ({sheet}): takeoff has a {p['mark']} {p.get('part')} that the plan does not show",
+                                         sheet=sheet))
+    for name, found in disagree.items():
+        v = values[name]
+        values[name] = Value(v.value, v.unit, Status.UNRESOLVED,
+                             v.source + f"; the plans measure {', '.join(dict.fromkeys(found))}")
+    return out, excs, values
+
+
+def prepare(spec_path: str | Path, con: sqlite3.Connection):
+    spec = json.loads(Path(spec_path).read_text())
+    answers = load_answers(spec_path)
+    values, excs = load_values(spec, con, answers)
+    measures, mexcs, values = measure_levels(spec, con, values, answers)
+    return spec, values, excs + mexcs, measures
 
 
 def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResult], list[QtmException]]:
-    spec = json.loads(Path(spec_path).read_text())
-    values, excs = load_values(spec, con, load_answers(spec_path))
+    spec, values, excs, measures = prepare(spec_path, con)
     thk = values["wall_thk"]
     pieces = [WallPiece(p["mark"], evaluate(p["length"], values), evaluate(p["thk"], values),
                         frozenset(p["lifts"]) if p.get("lifts") else None, p.get("part", "core"))
@@ -159,7 +272,7 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
             lifts.append(Lift(l["name"], values[l["base"]], top, g, gs))
         res, e = wall_concrete(pieces, lifts, openings, thk)
         excs += e
-        out.append(TrialResult(conv, res, totals(res)))
+        out.append(TrialResult(conv, res, totals(res), measures))
     excs += compare_reference(spec, out)
     return out, excs
 
@@ -212,6 +325,16 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
         md += [f"| {k} | {v:.3f} |" for k, v in by_wall(r.lifts).items()]
         md += ["", "| Total by status | m³ |", "|---|---:|"]
         md += [f"| {k} | {v:.3f} |" for k, v in r.totals.items()]
+        md.append("")
+    if results and results[0].measures:
+        md += ["## Measured from the plans", "",
+               "| Lift | Plan | Inner mm | Outer mm | Thickness mm | Plan area m² | Past the core | Scale |",
+               "|---|---|---|---|---|---:|---|---|"]
+        for lm in results[0].measures:
+            ex = "; ".join(f"{mark} {length:.0f} long" for _, mark, length, _ in lm.extras) or "-"
+            th = "/".join(f"{t:.0f}" for t in lm.thickness_mm.values())
+            md.append(f"| {lm.lift} | {lm.sheet} | {lm.inner_mm[0]:.0f} × {lm.inner_mm[1]:.0f} | "
+                      f"{lm.outer_mm[0]:.0f} × {lm.outer_mm[1]:.0f} | {th} | {lm.plan_area_m2:.3f} | {ex} | {lm.calibration.value} |")
         md.append("")
     md += ["## Exceptions", ""] + [f"- {e.describe()}" for e in excs] + [""]
     path = out_dir / "lift_core_concrete.md"
@@ -273,8 +396,7 @@ def find_hints(con: sqlite3.Connection, look: list[str], keywords: list[str], li
 
 def questions(spec_path: str | Path, con: sqlite3.Connection) -> list[Question]:
     """Every input the program cannot treat as Verified, i.e. what it needs from the operator."""
-    spec = json.loads(Path(spec_path).read_text())
-    values, _ = load_values(spec, con, load_answers(spec_path))
+    spec, values, _, _ = prepare(spec_path, con)
     order = {Status.UNRESOLVED: 0, Status.PROVISIONAL: 1}
     qs = [Question(n, v.value, spec["values"][n]["unit"], v.status, v.source,
                    find_hints(con, spec["values"][n].get("look", []), spec["values"][n].get("keywords", [])))
