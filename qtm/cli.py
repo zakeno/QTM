@@ -1,0 +1,102 @@
+"""Command line entry point: python -m qtm <command> ..."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import store
+from .ingest import check_written_dimension, ingest
+from .scale import WrittenDimension
+
+
+def _cmd_ingest(a: argparse.Namespace) -> int:
+    con = store.connect(a.db)
+    geo = set(a.geometry.split(",")) if a.geometry else set()
+    res = ingest(con, a.pdf, a.role, geometry_for=geo)
+    by_status: dict[str, int] = {}
+    for r in res.sheets:
+        by_status[r.status.value] = by_status.get(r.status.value, 0) + 1
+    print(f"{len(res.sheets)} sheets registered: {by_status}")
+    print(f"{len(res.exceptions)} exceptions ({len(res.exceptions.errors())} errors)")
+    return 0
+
+
+def _cmd_register(a: argparse.Namespace) -> int:
+    con = store.connect(a.db)
+    rows = con.execute(
+        """SELECT d.role, s.page_index, s.drawing_number, s.revision, s.title, s.scale_text,
+                  s.register_status, c.status AS cal_status
+           FROM sheets s JOIN documents d ON d.id = s.document_id
+           LEFT JOIN calibrations c ON c.id = (SELECT MAX(id) FROM calibrations WHERE sheet_id = s.id)
+           ORDER BY d.id, s.page_index""").fetchall()
+    for r in rows:
+        print(f"{r['role'][:4]:4} p{r['page_index'] + 1:<3} {r['drawing_number'] or '?':8} rev {r['revision'] or '?':3} "
+              f"{(r['scale_text'] or '?'):14} reg={r['register_status']:11} scale={r['cal_status']:11} {r['title']}")
+    return 0
+
+
+def _cmd_exceptions(a: argparse.Namespace) -> int:
+    con = store.connect(a.db)
+    q = "SELECT * FROM exceptions WHERE state = 'open'"
+    args: list = []
+    if a.severity:
+        q += " AND severity = ?"
+        args.append(a.severity)
+    if a.sheet:
+        q += " AND drawing_number = ?"
+        args.append(a.sheet)
+    for r in con.execute(q + " ORDER BY id", args):
+        print(f"#{r['id']:<5} {r['severity']:7} {r['code']:28} {r['drawing_number'] or '-':8} {r['message']}")
+    return 0
+
+
+def _cmd_check_dim(a: argparse.Namespace) -> int:
+    con = store.connect(a.db)
+    x0, y0 = map(float, a.p1.split(","))
+    x1, y1 = map(float, a.p2.split(","))
+    dist = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+    cal, excs = check_written_dimension(con, a.sheet, WrittenDimension(
+        a.written, dist, a.source, a.reference, (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))))
+    print(f"{a.sheet}: calibration now {cal.status.value}")
+    for c in cal.checks:
+        print(f"  {'ok ' if c.passed else 'BAD'} {c.name}: {c.detail}")
+    for e in excs:
+        print("  " + e.describe())
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="qtm")
+    p.add_argument("--db", default="qtm.sqlite", help="project database (default qtm.sqlite)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("ingest", help="register a PDF package and store text/geometry")
+    s.add_argument("pdf")
+    s.add_argument("--role", default="structural", choices=["structural", "architectural", "other"])
+    s.add_argument("--geometry", help="comma-separated drawing numbers to store geometry for, or *")
+    s.set_defaults(fn=_cmd_ingest)
+
+    s = sub.add_parser("register", help="print the drawing register")
+    s.set_defaults(fn=_cmd_register)
+
+    s = sub.add_parser("exceptions", help="print open exceptions")
+    s.add_argument("--severity", choices=["info", "warning", "error"])
+    s.add_argument("--sheet")
+    s.set_defaults(fn=_cmd_exceptions)
+
+    s = sub.add_parser("check-dim", help="check a written dimension against two points on a sheet")
+    s.add_argument("--sheet", required=True)
+    s.add_argument("--written", type=float, required=True, help="written value in mm")
+    s.add_argument("--p1", required=True, help="x,y in sheet points")
+    s.add_argument("--p2", required=True, help="x,y in sheet points")
+    s.add_argument("--source", default="operator", choices=["operator", "ocr", "text"])
+    s.add_argument("--reference", default="")
+    s.set_defaults(fn=_cmd_check_dim)
+
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

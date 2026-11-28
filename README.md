@@ -1,1 +1,43 @@
-# QTM
+# QTM — Quantity Takeoff Machine
+
+A local quantity takeoff assistant for reinforced concrete, working from 2D PDF drawings.
+It runs fully offline: Python does all the measuring and calculating, and the operator
+resolves anything uncertain.
+
+## v0.1 scope (Trial 1: lift core walls, concrete)
+
+| Module | What it does |
+|---|---|
+| `qtm/pdf_source.py` | Opens PDFs read-only and hashes them. Extracts text spans and vector paths in *sheet coordinates* (points, top-left origin, page rotation applied). |
+| `qtm/titleblock.py` | Builds the drawing register from title blocks, using a template for each consultant (Stronghold, Texco). Cross-checks each sheet against its revision schedule and its Regulated Design Record. |
+| `qtm/scale.py` | Calibrates scale from four sources: the stated scale, the sheet size, the 0–50 mm print ruler, and written dimensions compared against geometry. |
+| `qtm/store.py` | SQLite storage for documents, sheets, text, paths, calibrations (append-only) and exceptions. |
+| `qtm/ingest.py` | Ingests a package and re-calibrates a sheet when a written-dimension check is added. |
+| `qtm/status.py` | Verified / Provisional / Unresolved. Only Verified results count in verified totals. |
+| `qtm/exception_register.py` | Records every conflict or gap. None is ever resolved silently. |
+
+### Calibration status rules
+- **Unresolved** when the sheet is N.T.S., AS SHOWN, states several scales, states no scale, or when any check disagrees. In that case nothing can be measured from the sheet.
+- **Provisional** when the stated scale passes the sheet-size and ruler checks but has fewer than 2 written-dimension checks.
+- **Verified** when it has at least 2 written-dimension checks and they all agree. The tolerance is 0.5% of the written value, or 0.05 mm on paper if that is larger.
+
+## Usage
+
+```bash
+pip install -e .[dev]
+qtm --db casula.sqlite ingest "structural.pdf" --geometry S6.02,S4.01
+qtm --db casula.sqlite ingest "Archi.pdf" --role architectural
+qtm --db casula.sqlite register
+qtm --db casula.sqlite exceptions --severity error
+qtm --db casula.sqlite check-dim --sheet S6.02 --written 2500 --p1 678.92,733 --p2 749.72,733 \
+    --source text --reference "A1001 200+2100+200"
+```
+
+## Tests
+
+```bash
+pytest                                     # synthetic drawings only
+QTM_SAMPLE_DIR=/path/to/pdfs pytest        # also the Casula regression tests
+```
+
+Drawings are client documents and are never committed (see `.gitignore`).

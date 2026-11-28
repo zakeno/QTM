@@ -1,0 +1,23 @@
+[project]
+name = "qtm"
+version = "0.1.0"
+description = "Local, AI-assisted quantity takeoff for reinforced concrete from 2D PDF drawings"
+requires-python = ">=3.11"
+dependencies = ["pymupdf>=1.24"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+qtm = "qtm.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["qtm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["sample: needs the Casula sample drawing sets (set QTM_SAMPLE_DIR)"]

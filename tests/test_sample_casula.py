@@ -1,0 +1,82 @@
+"""Regression tests against the Casula sample sets (client drawings, not in the repo).
+
+Set QTM_SAMPLE_DIR to the folder holding both PDFs. These lock in behaviour the
+operator has seen and approved on real drawings.
+"""
+import os
+from pathlib import Path
+
+import pytest
+
+from qtm import store
+from qtm.ingest import check_written_dimension, ingest
+from qtm.pdf_source import extract_paths, open_readonly
+from qtm.scale import WrittenDimension
+
+SAMPLE_DIR = Path(os.environ.get("QTM_SAMPLE_DIR", "/nonexistent"))
+STRUCT = SAMPLE_DIR / "SH25553_25 Simone Crescent, Casula_Current Set on 2026-09-30 (1).pdf"
+ARCH = SAMPLE_DIR / "Archi.pdf"
+
+pytestmark = [pytest.mark.sample,
+              pytest.mark.skipif(not STRUCT.exists(), reason="set QTM_SAMPLE_DIR to run sample tests")]
+
+
+@pytest.fixture(scope="module")
+def con(tmp_path_factory):
+    c = store.connect(tmp_path_factory.mktemp("s") / "casula.sqlite")
+    ingest(c, STRUCT, "structural", geometry_for={"S6.02"})
+    return c
+
+
+def test_structural_register(con):
+    rows = {r["drawing_number"]: r for r in con.execute("SELECT * FROM sheets")}
+    assert len(rows) == 56
+    assert rows["S4.01"]["title"] == "WALL ELEVATIONS SHEET 1 (LIFT CORE)"
+    assert rows["S4.01"]["scale_text"] == "1:100 @A1"
+    assert rows["S2.01"]["revision"] == "3"
+    assert rows["S0.01"]["page_index"] == 0
+
+
+def test_structural_known_drafting_errors_are_flagged(con):
+    errs = {(r["code"], r["drawing_number"]) for r in
+            con.execute("SELECT * FROM exceptions WHERE severity='error'")}
+    assert errs == {
+        ("TB_REVISION_CONFLICT", "S2.11"),
+        ("TB_DRAWING_NUMBER_CONFLICT", "S3.02"),
+        ("TB_DRAWING_NUMBER_CONFLICT", "S3.11"),
+        ("TB_DRAWING_NUMBER_CONFLICT", "S3.12"),
+        ("TB_DRAWING_NUMBER_CONFLICT", "S5.11"),
+    }
+
+
+def _core_fill_extents():
+    """Outer faces of the hatched lift core walls on S6.02 (grey 0.8 fills near grid D/3)."""
+    page = open_readonly(STRUCT)[17]
+    xs, ys = [], []
+    for p in extract_paths(page):
+        if p.fill_color == (0.800000011920929,) * 3 and 670 < p.bbox[0] and p.bbox[2] < 755 and 725 < p.bbox[1] and p.bbox[3] < 815:
+            xs += [p.bbox[0], p.bbox[2]]
+            ys += [p.bbox[1], p.bbox[3]]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def test_lift_core_calibration_verified_from_architectural_dims(con):
+    x0, y0, x1, y1 = _core_fill_extents()
+    assert (round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)) == (678.92, 733.0, 749.72, 810.88)
+    sheet = store.find_sheet(con, "S6.02")
+    cal = store.current_calibration(con, sheet["id"])
+    assert cal["status"] == "Provisional" and '"print_ruler", "passed": true' in cal["checks_json"]
+    check_written_dimension(con, "S6.02", WrittenDimension(2500, x1 - x0, "text", "A1001 200+2100+200"))
+    cal, excs = check_written_dimension(con, "S6.02", WrittenDimension(2750, y1 - y0, "text", "A1001 200+2350+200"))
+    assert cal.status.value == "Verified" and excs == []
+
+
+@pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
+def test_architectural_register(tmp_path):
+    c = store.connect(tmp_path / "a.sqlite")
+    res = ingest(c, ARCH, "architectural")
+    assert len(res.sheets) == 101
+    r = store.find_sheet(c, "A1001")
+    assert (r["title"], r["revision"], r["scale_text"]) == ("GENERAL DETAILS LIFT DETAILS", "03", "A1 1:50, 1:100")
+    assert store.current_calibration(c, r["id"])["status"] == "Unresolved"   # several view scales
+    assert store.find_sheet(c, "A0301")["scale_text"] == "A1 1:100"

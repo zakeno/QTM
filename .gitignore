@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.sqlite
+*.egg-info/
+.venv/
+# drawings are client documents: never commit them
+*.pdf
+!tests/fixtures/*.pdf
