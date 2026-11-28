@@ -93,3 +93,20 @@ QTM_SAMPLE_DIR=/path/to/pdfs pytest        # also the Casula regression tests
 ```
 
 Drawings are client documents and are never committed (see `.gitignore`).
+
+## Reading the drawings without a trial file
+
+`qtm read-drawings` writes the lift core trial file from the drawings alone:
+
+- slab plans and their levels from the sheet titles; the lift core on each plan from the wall fill;
+- the mark of each wall from the tags beside it. Structural text is drawn as line strokes, so the
+  program learns each letter shape once (Tesseract on the shape alone, offline) and keeps the
+  alphabet in `alphabets/` for review. A shape it cannot settle reads as `?`, never guessed;
+- the wall elevation sheet and each wall's elevation from the elevation titles, and the openings on it;
+- written sizes and levels (shaft, wall thickness, floor RLs, pit RL, roof to lid) from the
+  architectural lift details sheet; tails and extensions matched to written dimensions around the
+  core on the concrete setout plans; slab thickness from each plan's general note.
+
+Anything it cannot read for certain is written as a question with the sheets to look at, and
+`qtm review` asks them. On the Casula set the generated file gives the same quantities, wall by wall
+and lift by lift, as the hand-written one (once the same questions are answered the same way).

@@ -95,6 +95,29 @@ def _cmd_review(a: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_read_drawings(a: argparse.Namespace) -> int:
+    """Read the drawings and write the lift core trial file, with no typing from the operator."""
+    from pathlib import Path
+    from .autotrial import generate, write
+    from .discover import learn_alphabet
+    from .shx import Alphabet
+    con = store.connect(a.db)
+    alpha_path = Path(a.alphabet)
+    if not alpha_path.exists():
+        print(f"Learning the letter shapes of this drawing set (first time only, a few minutes)...")
+        from .discover import slab_plans
+        learn_alphabet(con, [p.sheet for p in slab_plans(con)], alpha_path)
+    gen = generate(con, Alphabet.load(alpha_path))
+    write(gen, Path(a.out))
+    print(f"Trial file written: {a.out}\n\nWhat the program read:")
+    for f in gen.findings:
+        print(f"  [{f.status:8}] {f.what}: {f.value}   ({f.where})")
+    print("\nWhat it needs from you (answer with: qtm review " + a.out + "):")
+    for q in gen.questions:
+        print("  - " + q)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="qtm")
     p.add_argument("--db", default="qtm.sqlite", help="project database (default qtm.sqlite)")
@@ -136,6 +159,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("spec")
     s.add_argument("--out", default="reports")
     s.set_defaults(fn=_cmd_review)
+
+    s = sub.add_parser("read-drawings", help="read the drawings and write the lift core trial file")
+    s.add_argument("--out", default="trials/lift_core.generated.json")
+    s.add_argument("--alphabet", default="alphabets/stronghold_romans.json",
+                   help="learned letter shapes for the structural stroke text")
+    s.set_defaults(fn=_cmd_read_drawings)
 
     a = p.parse_args(argv)
     return a.fn(a)

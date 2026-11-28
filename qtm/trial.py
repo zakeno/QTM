@@ -520,7 +520,11 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
     zx0 = min(x0 for x0, _ in m["walls"].values())
     zx1 = max(x1 for _, x1 in m["walls"].values())
     zy0, zy1 = min(at.values()) - 6000 / k, max(at.values())     # top level (plus 6 m) down to the lowest
+    ignore = [tuple(sorted(sz)) for sz in m.get("ignore_mm", [])]
     for b in crossed_boxes(segs):
+        size = tuple(sorted((b.w * k, b.h * k)))
+        if any(abs(size[0] - i[0]) <= 25 and abs(size[1] - i[1]) <= 25 for i in ignore):
+            continue          # e.g. the shaft itself drawn as a void on a key plan beside the elevations
         in_zone = b.x1 >= zx0 and b.x0 <= zx1 and b.y1 >= zy0 and b.y0 <= zy1
         wall = next((w for w, (x0, x1) in m["walls"].items() if x0 <= b.x0 and b.x1 <= x1), None)
         if wall is None:
