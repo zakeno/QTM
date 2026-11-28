@@ -142,8 +142,8 @@ def test_lift_core_measured_from_plans(tmp_path):
 @pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
 def test_lift_core_trial_with_operator_answers(tmp_path):
     """Zahoor's choices of 2026-11-28 (answers file in trials/). Floor levels are the SSLs read
-    from A0402-A0408. Only GF's SSL (nearest tag 6 m away, on a slab with falls) is still a
-    question, so PIT and GF are Provisional and everything else is Verified."""
+    from A0402-A0408; Zahoor confirmed GF at SSL +45.115 (the nearest tag is 6 m away, on a slab
+    with falls). Every lift is Verified."""
     from qtm.status import Status
     from qtm.trial import run
     c = store.connect(tmp_path / "t.sqlite")
@@ -153,12 +153,11 @@ def test_lift_core_trial_with_operator_answers(tmp_path):
     full, soffit = results
     for r in results:
         for lr in r.lifts:
-            assert lr.status is (Status.PROVISIONAL if lr.lift in ("PIT", "GF") else Status.VERIFIED)
+            assert lr.status is Status.VERIFIED
     # moving GF from FFL +45.155 to SSL +45.115 shifts height between PIT and GF, which share a plan area
     assert sum(full.totals.values()) == pytest.approx(44.346, abs=0.001)
     assert sum(soffit.totals.values()) == pytest.approx(39.875, abs=0.001)
     assert {lr.lift: round(lr.height_m, 3) for lr in soffit.lifts if lr.wall == "CW1"} == {
         "PIT": 1.004, "GF": 2.64, "L1": 2.77, "L2": 2.7, "L3": 2.75, "L4": 2.77, "L5": 2.75, "RT-TOP": 3.58}
-    assert {e.code for e in excs} <= {"MEAS_OPENING_SIZE", "REF_DIFFERS", "CAL_NOT_VERIFIED", "SSL_FAR", "QTY_FFL_KEPT"}
-    assert [e.message.split(":")[0] for e in excs if e.code == "SSL_FAR"] == ["ssl_gf"]
+    assert {e.code for e in excs} <= {"MEAS_OPENING_SIZE", "REF_DIFFERS", "CAL_NOT_VERIFIED", "QTY_FFL_KEPT"}
     assert all(m.calibration_checks == "ruler ok, 2 of 2 written" for m in full.measures)

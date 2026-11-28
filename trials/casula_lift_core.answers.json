@@ -118,5 +118,14 @@
   "sheet": "S6.07",
   "revision": "2",
   "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "ssl_gf": {
+  "value": 45.115,
+  "previous": 45.155,
+  "note": "Zahoor's choice in thread: GF structural slab at the lift core is SSL +45.115 (A0402 tag), not the +45.155 door threshold",
+  "answered_at": "2026-11-28T14:40+00:00",
+  "sheet": "A0402",
+  "revision": "08",
+  "sha256": "14ed4a4b6b1155fa4ea82594371873cd245aa65b796f0b99a1be6c44e4c42936"
  }
 }
