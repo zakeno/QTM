@@ -16,6 +16,14 @@ from qtm.scale import WrittenDimension
 SAMPLE_DIR = Path(os.environ.get("QTM_SAMPLE_DIR", "/nonexistent"))
 STRUCT = SAMPLE_DIR / "SH25553_25 Simone Crescent, Casula_Current Set on 2026-09-30 (1).pdf"
 ARCH = SAMPLE_DIR / "Archi.pdf"
+TRIAL = Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json"
+
+
+def unanswered(tmp_path):
+    """The trial spec without the operator's answers file: the state before review."""
+    p = tmp_path / TRIAL.name
+    p.write_text(TRIAL.read_text())
+    return p
 
 pytestmark = [pytest.mark.sample,
               pytest.mark.skipif(not STRUCT.exists(), reason="set QTM_SAMPLE_DIR to run sample tests")]
@@ -88,7 +96,7 @@ def test_lift_core_trial(tmp_path):
     c = store.connect(tmp_path / "t.sqlite")
     ingest(c, STRUCT, "structural")
     ingest(c, ARCH, "architectural")
-    results, excs = run(Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json", c)
+    results, excs = run(unanswered(tmp_path), c)
     full, soffit = results
     assert full.convention == "full_height" and soffit.convention == "to_soffit"
     # every 'text' input was found as real text on its sheet
@@ -108,7 +116,7 @@ def test_lift_core_measured_from_plans(tmp_path):
     c = store.connect(tmp_path / "m.sqlite")
     ingest(c, STRUCT, "structural")
     ingest(c, ARCH, "architectural")
-    spec, values, excs, (measures, openings) = prepare(Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json", c)
+    spec, values, excs, (measures, openings) = prepare(unanswered(tmp_path), c)
     assert [m.lift for m in measures] == ["PIT", "GF", "L1", "L2", "L3", "L4", "L5", "RT-TOP"]
     for m in measures:
         assert m.inner_mm == (pytest.approx(2100, abs=3), pytest.approx(2350, abs=3))
@@ -128,3 +136,19 @@ def test_lift_core_measured_from_plans(tmp_path):
                                                      ["GF", "L1", "L2", "L3", "L4", "L5", "RT-TOP"]]
     assert all(o.width_mm == pytest.approx(1180, abs=5) for o in openings)
     assert not [e for e in excs if e.code in ("MEAS_OPENING_COUNT", "MEAS_LEVELS_NOT_MATCHED")]
+
+
+@pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
+def test_lift_core_trial_with_operator_answers(tmp_path):
+    """Zahoor's choices of 2026-11-28 (answers file in trials/): every lift Verified."""
+    from qtm.status import Status
+    from qtm.trial import run
+    c = store.connect(tmp_path / "t.sqlite")
+    ingest(c, STRUCT, "structural")
+    ingest(c, ARCH, "architectural")
+    results, excs = run(TRIAL, c)
+    full, soffit = results
+    for r in results:
+        assert {lr.status for lr in r.lifts} == {Status.VERIFIED}
+    assert sum(full.totals.values()) == pytest.approx(44.346, abs=0.001)
+    assert sum(soffit.totals.values()) == pytest.approx(39.875, abs=0.001)

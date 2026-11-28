@@ -1,0 +1,44 @@
+{
+ "door_w": {
+  "value": 1.2,
+  "previous": 1.2,
+  "note": "Zahoor's choice in thread: kept 1.20 (structural opening; A1001 1,050 is clear door, S4.01 scales ~1.18)",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "door_h": {
+  "value": 2.2,
+  "previous": 2.2,
+  "note": "Zahoor's choice in thread: kept 2.20 (S4.01 scales 2.205-2.245)",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "tail_cw2": {
+  "value": 1.8,
+  "previous": 1.78,
+  "note": "Zahoor's choice in thread: measured 1.803 on S6.01/S6.02",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "ext_l3_rt": {
+  "value": 0.64,
+  "previous": 0.65,
+  "note": "Zahoor's choice in thread: measured 0.639 on S6.05-S6.07",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "slab_gf": {
+  "value": 0.2,
+  "previous": 0.2,
+  "note": "Zahoor's choice in thread: GF slab 0.20 deducted from pit lift",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "lid_underside_above_roof": {
+  "value": 0.58,
+  "previous": 0.58,
+  "note": "Zahoor's choice in thread: A1001 written 580",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "rl_pit": {
+  "value": 43.911,
+  "previous": 43.911,
+  "note": "Zahoor's choice in thread: pit wall 1.244 high (A1001 RL+43,911 to +45,155)",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ }
+}
