@@ -226,11 +226,11 @@ def test_m5_m6_opening_sizes_and_setdowns(tmp_path):
     by = {x.lift: x for x in results[0].lifts}
     assert by["L1"].openings_m3 == pytest.approx(1.0 * 2.0 * 0.2)      # default door_w x door_h
     assert by["L2"].openings_m3 == pytest.approx(1.5 * 2.0 * 0.2)      # its own width
-    assert any(e.code == "QTY_FFL_AS_SSL" and "no slab set-downs" in e.message for e in excs)
+    assert any(e.code == "QTY_FFL_AS_SSL" and e.message.startswith("rl_a, rl_b, rl_c:") for e in excs)
     results, excs = run(_mini_trial(tmp_path, con, setdowns={"rl_b": "sd_b"}), con)
     by = {x.lift: x for x in results[0].lifts}
     assert (by["L1"].height_m, by["L2"].height_m) == (pytest.approx(2.95), pytest.approx(3.05))
-    assert any(e.code == "QTY_FFL_AS_SSL" and "rl_b" in e.message for e in excs)
+    assert any(e.code == "QTY_FFL_AS_SSL" and e.message.startswith("rl_a, rl_c:") for e in excs)
 
 
 def test_m8_report_is_stamped_and_run_saved(tmp_path):
@@ -243,3 +243,46 @@ def test_m8_report_is_stamped_and_run_saved(tmp_path):
     assert run_row["trial"] == "mini.json" and run_row["trial_sha256"]
     codes = [r["code"] for r in con.execute("SELECT code FROM trial_exceptions WHERE run_id=?", (run_row["id"],))]
     assert "QTY_FFL_AS_SSL" in codes
+
+
+# ================================================================ structural slab levels
+
+def _ssl_sheet(tmp_path, tags):
+    from helpers import span
+    con = store.connect(tmp_path / "p.sqlite")
+    p = tmp_path / "setout.pdf"
+    write_rotated_sheet(p, stronghold_spans(number="A0403", scale="1:100 @A1")
+                       + [span(t, x, y, size=10) for t, x, y in tags])
+    ingest(con, p, "architectural")
+    return con
+
+
+SSL_V = {"value": 48.355, "unit": "m", "sheet": "A0403", "kind": "ssl", "level": "rl_l1"}
+SSL_SEARCH = {"near": [1000, 700], "radius_mm": 6500, "near_mm": 4000}
+SSL_VALUES = {"rl_l1": {"value": 48.355}}
+
+
+def test_ssl_nearest_tag_is_read(tmp_path):
+    from qtm.trial import read_ssl
+    con = _ssl_sheet(tmp_path, [("SSL +48,315", 1050, 700), ("SSL +48,355", 1150, 700), ("SSL +43,911", 1000, 700)])
+    val, st, src, e = read_ssl(con, "ssl_l1", SSL_V, SSL_SEARCH, SSL_VALUES)
+    assert (val, st, e) == (48.315, Status.VERIFIED, None)        # the pit tag (4 m off the FFL) is ignored
+    assert "A0403 SSL +48.315" in src
+
+
+def test_ssl_far_tag_is_provisional_and_rival_is_ambiguous(tmp_path):
+    from qtm.trial import read_ssl
+    con = _ssl_sheet(tmp_path, [("SSL +48,315", 1150, 700)])          # 150 pt = 5.3 m away
+    val, st, _, e = read_ssl(con, "ssl_l1", SSL_V, SSL_SEARCH, SSL_VALUES)
+    assert (val, st, e.code) == (48.315, Status.PROVISIONAL, "SSL_FAR")
+    (tmp_path / "b").mkdir()
+    con = _ssl_sheet(tmp_path / "b", [("SSL +48,315", 1050, 700), ("SSL +48,355", 1000, 760)])
+    val, st, _, e = read_ssl(con, "ssl_l1", SSL_V, SSL_SEARCH, SSL_VALUES)
+    assert (st, e.code) == (Status.UNRESOLVED, "SSL_AMBIGUOUS")
+
+
+def test_ssl_missing_falls_back_to_ffl_and_asks(tmp_path):
+    from qtm.trial import read_ssl
+    con = _ssl_sheet(tmp_path, [("SSL +43,911", 1000, 700)])
+    val, st, _, e = read_ssl(con, "ssl_l1", SSL_V, SSL_SEARCH, SSL_VALUES)
+    assert (val, st, e.code) == (48.355, Status.UNRESOLVED, "SSL_NOT_FOUND")

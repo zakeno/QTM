@@ -114,6 +114,68 @@ def text_matches_value(text: str, value: float, unit: str) -> bool | None:
     return any(abs(n - want_mm) <= 0.5 or abs(n * 1000 - want_mm) <= 0.5 for n in nums)
 
 
+_SSL_RE = re.compile(r"SSL\s*([+-]?)\s*(\d+)[,.](\d{3})\b")
+
+
+def ssl_tags(con: sqlite3.Connection, drawing: str) -> tuple[list[tuple[float, float, float]], float]:
+    """(value m, x, y) of every 'SSL +48,355' tag on a sheet (real PDF text), and the sheet's mm per point."""
+    from .pdf_source import PT_TO_MM
+    from .scale import parse_scale
+    row = _sheet(con, drawing)
+    ratio = parse_scale(row["scale_text"]).ratio
+    if ratio is None:
+        raise LookupError(f"{drawing} has no single stated scale ({row['scale_text']!r})")
+    out = []
+    for sp in store.load_spans(con, row["id"]):
+        m = _SSL_RE.search(sp.text)
+        if m:
+            val = float(f"{m.group(2)}.{m.group(3)}") * (-1 if m.group(1) == "-" else 1)
+            out.append((val, sp.cx, sp.cy))
+    return out, ratio * PT_TO_MM
+
+
+def read_ssl(con: sqlite3.Connection, name: str, v: dict, search: dict, spec_values: dict):
+    """Structural slab level at the core, read from the SSL tags of a setout plan.
+
+    Only tags within `radius_mm` of the core centre and within `max_offset_m` of the
+    level's FFL count (so the pit or a lid tag is not taken for a floor). The nearest
+    one is taken when it lies within `near_mm` and no tag with another value is
+    almost as near (within `ambiguity` x its distance). Otherwise the program asks.
+    Returns (value, status, source, exception or None). Without a usable tag the
+    FFL itself is returned as the fallback value."""
+    ffl = float(spec_values[v["level"]]["value"])
+    cx, cy = v.get("near", search.get("near"))
+    radius, near = v.get("radius_mm", search.get("radius_mm", 6500)), v.get("near_mm", search.get("near_mm", 4000))
+    amb, max_off = search.get("ambiguity", 1.5), search.get("max_offset_m", 0.3)
+    try:
+        tags, k = ssl_tags(con, v["sheet"])
+    except (LookupError, DocumentChanged) as e:
+        return ffl, Status.UNRESOLVED, f"{v['sheet']}: {e}", QtmException(
+            "SSL_SHEET_MISSING", Severity.ERROR, f"{name}: {e}", sheet=v["sheet"])
+    cands = sorted(((((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 * k, val) for val, x, y in tags
+                    if abs(val - ffl) <= max_off), key=lambda c: c[0])
+    cands = [c for c in cands if c[0] <= radius]
+    seen = ", ".join(f"+{val:.3f} at {d / 1000:.1f} m" for d, val in cands[:4]) or "none"
+    if not cands:
+        return ffl, Status.UNRESOLVED, f"{v['sheet']}: no SSL tag within {radius / 1000:g} m of the core; FFL {ffl:.3f} used", \
+            QtmException("SSL_NOT_FOUND", Severity.ERROR, f"{name}: no SSL tag near the core on {v['sheet']}",
+                         sheet=v["sheet"])
+    d0, val0 = cands[0]
+    rival = next(((d, val) for d, val in cands[1:] if abs(val - val0) > 0.0005 and d <= amb * d0), None)
+    src = f"{v['sheet']} SSL +{val0:.3f}, {d0 / 1000:.1f} m from the core centre (tags seen: {seen})"
+    if rival:
+        return val0, Status.UNRESOLVED, src, QtmException(
+            "SSL_AMBIGUOUS", Severity.ERROR,
+            f"{name}: SSL tags of different levels are about as close to the core on {v['sheet']} ({seen})",
+            sheet=v["sheet"])
+    if d0 > near:
+        return val0, Status.PROVISIONAL, src, QtmException(
+            "SSL_FAR", Severity.WARNING,
+            f"{name}: the nearest SSL tag (+{val0:.3f}) is {d0 / 1000:.1f} m from the core centre on {v['sheet']}; "
+            f"confirm it applies at the core", sheet=v["sheet"])
+    return val0, Status.VERIFIED, src, None
+
+
 def sheet_stamp(con: sqlite3.Connection, drawing: str | None) -> dict:
     """Which revision and file an answer was given against ({} when the value has no register sheet)."""
     if not drawing:
@@ -178,6 +240,12 @@ def load_values(spec: dict, con: sqlite3.Connection,
                                  f"{v['sheet']}: {v.get('note', '')}; earlier answer {float(a['value']):g} is stale: {problem}")
             continue
         src = f"{v['sheet']}: {v.get('note', '')}".strip(": ")
+        if v["kind"] == "ssl":
+            val, st, src, e = read_ssl(con, name, v, spec.get("ssl_search", {}), spec["values"])
+            if e:
+                excs.append(e)
+            values[name] = Value(val, v["unit"], st, src)
+            continue
         if v["kind"] == "text":
             words = _sheet_words(con, v["sheet"], cache)
             if isinstance(words, str):
@@ -538,18 +606,29 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
         return g["unit"], values[l["grade"]].status
 
     # Floor levels (M6). Architectural FFLs stand in for the top of the structural slab
-    # unless the trial gives a set-down per level, e.g. "setdowns": {"rl_l1": "0.05"}.
+    # unless the trial maps a level to its structural slab level ("levels_ssl":
+    # {"rl_l1": "ssl_l1"}, read from the setout plans) or gives a set-down
+    # ("setdowns": {"rl_l1": "0.05"}).
+    ssl_map = spec.get("levels_ssl", {})
+    for name, ssl_name in ssl_map.items():
+        rl, ssl = values[name], values[ssl_name]
+        values = {**values, name: Value(ssl.value, rl.unit, ssl.status,
+                                        f"SSL for {name} (FFL {rl.value:.3f}): {ssl.source}")}
     setdowns = spec.get("setdowns", {})
     for name, expr in setdowns.items():
         sd, rl = evaluate(expr, values), values[name]
         values = {**values, name: Value(rl.value - sd.value, rl.unit, Status.weakest(rl.status, sd.status),
                                         f"{rl.source} less set-down {sd.value:g} ({sd.source})")}
-    if spec.get("levels_are", "FFL") == "FFL":
+    used = {l["base"] for l in spec["lifts"]} | {n for l in spec["lifts"] for n in re.findall(r"[a-z_]\w*", l["top"])
+                                                 if n.startswith("rl_")}
+    kept = spec.get("ffl_kept", {})        # levels deliberately left at FFL, with the reason
+    for n, why in kept.items():
+        excs.append(QtmException("QTY_FFL_KEPT", Severity.INFO, f"{n}: FFL kept on purpose: {why}"))
+    plain = sorted(n for n in used if n not in ssl_map and n not in setdowns and n not in kept)
+    if spec.get("levels_are", "FFL") == "FFL" and plain:
         excs.append(QtmException(
             "QTY_FFL_AS_SSL", Severity.WARNING,
-            "floor levels are architectural FFLs and are used as the top of the structural slab"
-            + (f"; set-downs applied at {', '.join(setdowns)}" if setdowns else
-               "; no slab set-downs are applied at the core (add 'setdowns' to the trial file if any slab is set down)")))
+            f"{', '.join(plain)}: architectural FFL used as the top of the structural slab (no SSL read for it)"))
 
     conventions = ["full_height", "to_soffit"] if spec["convention"] == "both" else [spec["convention"]]
     out: list[TrialResult] = []

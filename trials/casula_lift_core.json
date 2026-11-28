@@ -1,7 +1,7 @@
 {
  "name": "Casula lift core walls CW1-CW4, concrete",
  "convention": "both",
- "convention_note": "Both conventions reported (Zahoor, 2026-11-28). full_height: each lift from FFL to next FFL. to_soffit: each lift from FFL to underside of the slab above. RT-TOP runs RT FFL to underside of the lift lid in both (roof slab not deducted at the core, lid measured with slabs), following Zahoor's sheet. CW2 owns the CW2-side corners, CW3/CW4 own the CW1-side corners (CW1 = 2.10, as Zahoor's sheet). FFL used as slab top.",
+ "convention_note": "Both conventions reported (Zahoor, 2026-11-28). full_height: each lift from FFL to next FFL. to_soffit: each lift from FFL to underside of the slab above. RT-TOP runs RT FFL to underside of the lift lid in both (roof slab not deducted at the core, lid measured with slabs), following Zahoor's sheet. CW2 owns the CW2-side corners, CW3/CW4 own the CW1-side corners (CW1 = 2.10, as Zahoor's sheet). Floor levels are the structural slab levels (SSL) read from the A04xx setout plans at the core; the roof FFL is kept because the lid is measured up from it.",
  "sources": {
   "A": "architectural",
   "S": "structural"
@@ -328,6 +328,110 @@
    "keywords": [
     "WALL SETOUT"
    ]
+  },
+  "ssl_pit": {
+   "value": 43.911,
+   "unit": "m",
+   "sheet": "A0402",
+   "kind": "ssl",
+   "level": "rl_pit",
+   "note": "structural slab level at the core, read from the SSL tags on A0402",
+   "look": [
+    "A0402",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_gf": {
+   "value": 45.155,
+   "unit": "m",
+   "sheet": "A0402",
+   "kind": "ssl",
+   "level": "rl_gf",
+   "note": "structural slab level at the core, read from the SSL tags on A0402",
+   "look": [
+    "A0402",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_l1": {
+   "value": 48.355,
+   "unit": "m",
+   "sheet": "A0403",
+   "kind": "ssl",
+   "level": "rl_l1",
+   "note": "structural slab level at the core, read from the SSL tags on A0403",
+   "look": [
+    "A0403",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_l2": {
+   "value": 51.355,
+   "unit": "m",
+   "sheet": "A0404",
+   "kind": "ssl",
+   "level": "rl_l2",
+   "note": "structural slab level at the core, read from the SSL tags on A0404",
+   "look": [
+    "A0404",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_l3": {
+   "value": 54.355,
+   "unit": "m",
+   "sheet": "A0405",
+   "kind": "ssl",
+   "level": "rl_l3",
+   "note": "structural slab level at the core, read from the SSL tags on A0405",
+   "look": [
+    "A0405",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_l4": {
+   "value": 57.355,
+   "unit": "m",
+   "sheet": "A0406",
+   "kind": "ssl",
+   "level": "rl_l4",
+   "note": "structural slab level at the core, read from the SSL tags on A0406",
+   "look": [
+    "A0406",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_l5": {
+   "value": 60.355,
+   "unit": "m",
+   "sheet": "A0407",
+   "kind": "ssl",
+   "level": "rl_l5",
+   "note": "structural slab level at the core, read from the SSL tags on A0407",
+   "look": [
+    "A0407",
+    "A1001"
+   ],
+   "keywords": []
+  },
+  "ssl_rt": {
+   "value": 63.355,
+   "unit": "m",
+   "sheet": "A0408",
+   "kind": "ssl",
+   "level": "rl_rt",
+   "note": "structural slab level at the core, read from the SSL tags on A0408",
+   "look": [
+    "A0408",
+    "A1001"
+   ],
+   "keywords": []
   }
  },
  "pieces": [
@@ -590,5 +694,29 @@
    "rl_rt",
    "rl_roof"
   ]
+ },
+ "ssl_search": {
+  "near": [
+   1082,
+   720
+  ],
+  "radius_mm": 6500,
+  "near_mm": 4000,
+  "ambiguity": 1.5,
+  "max_offset_m": 0.3,
+  "note": "core centre on the A04xx concrete setout plans (all sheets share one layout); tags beyond near_mm are asked about"
+ },
+ "levels_ssl": {
+  "rl_pit": "ssl_pit",
+  "rl_gf": "ssl_gf",
+  "rl_l1": "ssl_l1",
+  "rl_l2": "ssl_l2",
+  "rl_l3": "ssl_l3",
+  "rl_l4": "ssl_l4",
+  "rl_l5": "ssl_l5",
+  "rl_rt": "ssl_rt"
+ },
+ "ffl_kept": {
+  "rl_roof": "only the top of RT-TOP uses it, as roof FFL + the 580 written on A1001 up to the underside of the lid"
  }
 }
