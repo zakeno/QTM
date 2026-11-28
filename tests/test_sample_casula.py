@@ -182,3 +182,20 @@ def test_lift_core_formwork(tmp_path):
     assert sum(soffit.formwork_totals.values()) == pytest.approx(426.045, abs=0.001)
     cw2_pit = next(f for f in soffit.formwork if (f.wall, f.lift) == ("CW2", "PIT"))
     assert (round(cw2_pit.outer_m2, 3), round(cw2_pit.ends_m2, 3)) == (6.124, 0.201)   # 2.5 + 2 x 1.8 tail sides
+
+
+def test_program_finds_the_lift_core_and_names_its_walls_by_itself(con):
+    """No trial file: plans and levels from titles, the core from the wall fill, faces from the tags."""
+    from qtm.discover import core_face_names, find_cores
+    from qtm.shx import Alphabet
+    plans, cores = find_cores(con)
+    assert [(p.sheet, p.lift) for p in plans] == [("S6.01", "PIT"), ("S6.02", "GF"), ("S6.03", "L1"),
+                                                   ("S6.04", "L2"), ("S6.05", "L3"), ("S6.06", "L4"),
+                                                   ("S6.07", "L5"), ("S6.08", "RT")]
+    lift = next(c for c in cores if len(c.levels) == 8)
+    w, h = lift.shaft_mm
+    assert abs(w - 2100) < 15 and abs(h - 2350) < 15
+    alphabet = Alphabet.load(Path(__file__).resolve().parents[1] / "alphabets" / "stronghold_romans.json")
+    faces = core_face_names(con, lift, alphabet)
+    for sheet, f in faces.items():
+        assert f.names == {"top": "CW1", "bottom": "CW2", "left": "CW3", "right": "CW4"}, sheet
