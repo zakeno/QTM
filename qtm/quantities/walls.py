@@ -30,6 +30,11 @@ class WallPiece:
     mark: str
     length_m: Value
     thickness_m: Value
+    lifts: frozenset[str] | None = None   # None = every lift; else only these lifts
+    part: str = "core"                    # "core" pieces must tile the core plan; others are tails/extensions
+
+    def applies(self, lift: str) -> bool:
+        return self.lifts is None or lift in self.lifts
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,7 @@ class Opening:
 
 @dataclass
 class LiftResult:
+    wall: str
     lift: str
     height_m: float
     gross_m3: float
@@ -71,8 +77,9 @@ def plan_area(pieces: list[WallPiece]) -> tuple[float, Status]:
 
 def plan_area_check(pieces: list[WallPiece], outer: tuple[float, float], inner: tuple[float, float],
                     tol_m2: float = 1e-6) -> QtmException | None:
+    """The 'core' pieces must cover outer-minus-inner exactly once (no corner counted twice or missed)."""
     expected = outer[0] * outer[1] - inner[0] * inner[1]
-    got, _ = plan_area(pieces)
+    got, _ = plan_area([p for p in pieces if p.part == "core"])
     if abs(got - expected) > tol_m2:
         return QtmException("QTY_PLAN_AREA_MISMATCH", Severity.ERROR,
                             f"wall pieces give {got:.4f} m2 but outer-inner rectangles give {expected:.4f} m2",
@@ -82,32 +89,49 @@ def plan_area_check(pieces: list[WallPiece], outer: tuple[float, float], inner: 
 
 def wall_concrete(pieces: list[WallPiece], lifts: list[Lift], openings: list[Opening],
                   thickness_m: Value) -> tuple[list[LiftResult], list[QtmException]]:
+    """One result per wall mark per lift."""
     excs: list[QtmException] = []
-    area, area_status = plan_area(pieces)
     lift_names = {l.name for l in lifts}
+    marks = list(dict.fromkeys(p.mark for p in pieces))
     for o in openings:
         if o.lift not in lift_names:
             excs.append(QtmException("QTY_OPENING_NO_LIFT", Severity.ERROR,
                                      f"opening in {o.wall} refers to unknown lift {o.lift!r}"))
+        if o.wall not in marks:
+            excs.append(QtmException("QTY_OPENING_NO_WALL", Severity.ERROR,
+                                     f"opening refers to unknown wall {o.wall!r}"))
     results: list[LiftResult] = []
     for l in lifts:
         h = l.top_rl.value - l.base_rl.value
         if h <= 0:
             excs.append(QtmException("QTY_NEGATIVE_HEIGHT", Severity.ERROR,
                                      f"lift {l.name}: top RL {l.top_rl.value} not above base RL {l.base_rl.value}"))
-        gross = area * h
-        mine = [o for o in openings if o.lift == l.name]
-        op = sum(o.width_m.value * o.height_m.value * o.count.value for o in mine) * thickness_m.value
-        for o in mine:
-            if o.height_m.value > h:
-                excs.append(QtmException("QTY_OPENING_TALLER_THAN_LIFT", Severity.ERROR,
-                                         f"opening in {o.wall} ({o.height_m.value} m) taller than lift {l.name} ({h:.3f} m)"))
-        statuses = [area_status, l.base_rl.status, l.top_rl.status, thickness_m.status]
-        statuses += [s for o in mine for s in (o.width_m.status, o.height_m.status, o.count.status)]
-        srcs = [l.base_rl.source, l.top_rl.source] + [o.width_m.source for o in mine]
-        results.append(LiftResult(l.name, h, gross, op, gross - op, Status.weakest(*statuses), l.grade,
-                                  l.grade_status, srcs))
+        for mark in marks:
+            mine = [p for p in pieces if p.mark == mark and p.applies(l.name)]
+            if not mine:
+                continue
+            area, area_status = plan_area(mine)
+            ops = [o for o in openings if o.lift == l.name and o.wall == mark]
+            op = sum(o.width_m.value * o.height_m.value * o.count.value for o in ops) * thickness_m.value
+            for o in ops:
+                if o.height_m.value > h:
+                    excs.append(QtmException("QTY_OPENING_TALLER_THAN_LIFT", Severity.ERROR,
+                                             f"opening in {mark} ({o.height_m.value} m) taller than lift {l.name} ({h:.3f} m)"))
+            statuses = [area_status, l.base_rl.status, l.top_rl.status, thickness_m.status]
+            statuses += [s for o in ops for s in (o.width_m.status, o.height_m.status, o.count.status)]
+            srcs = list(dict.fromkeys([p.length_m.source for p in mine] + [l.base_rl.source, l.top_rl.source]
+                                      + [o.width_m.source for o in ops]))
+            gross = area * h
+            results.append(LiftResult(mark, l.name, h, gross, op, gross - op, Status.weakest(*statuses),
+                                      l.grade, l.grade_status, srcs))
     return results, excs
+
+
+def by_wall(results: list[LiftResult]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for r in results:
+        out[r.wall] = out.get(r.wall, 0.0) + r.net_m3
+    return out
 
 
 def totals(results: list[LiftResult]) -> dict[str, float]:

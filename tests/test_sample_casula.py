@@ -93,7 +93,9 @@ def test_lift_core_trial(tmp_path):
     assert full.convention == "full_height" and soffit.convention == "to_soffit"
     # every 'text' input was found as real text on its sheet
     assert not [e for e in excs if e.code in ("TRIAL_TEXT_NOT_FOUND", "TRIAL_SHEET_MISSING")]
-    assert sum(full.totals.values()) == pytest.approx(41.389, abs=0.001)
-    assert sum(soffit.totals.values()) == pytest.approx(37.063, abs=0.001)
-    assert full.totals["Unresolved"] == pytest.approx(1.552, abs=0.001)   # top lift: shaft top RL conflict
-    assert full.totals["Verified"] == 0          # nothing verified until the operator confirms inputs
+    # against Zahoor's manual takeoff, only the pit lifts (open GF slab question) and the
+    # RT-TOP lifts (written 580 vs scaled 600 to lid underside) may differ
+    diffs = {(e.evidence["wall"], e.evidence["lift"]) for e in excs if e.code == "REF_DIFFERS"}
+    assert diffs == {("CW1", "PIT"), ("CW2", "PIT"), ("CW1", "RT-TOP"), ("CW2", "RT-TOP")}
+    assert not [e for e in excs if e.code == "REF_MISSING"]
+    assert sum(soffit.totals.values()) == pytest.approx(39.894, abs=0.001)

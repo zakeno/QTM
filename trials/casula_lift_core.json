@@ -1,7 +1,7 @@
 {
  "name": "Casula lift core walls CW1-CW4, concrete",
  "convention": "both",
- "convention_note": "Both conventions reported (Zahoor, 2026-11-28). full_height: pit floor to top of shaft, split at architectural FFLs. to_soffit: each lift from FFL to underside of the slab above (FFL minus slab thickness); slab volume over the walls belongs to the slabs. Corners owned by CW1/CW2. FFL used as slab top (finishes/setdowns ignored).",
+ "convention_note": "Both conventions reported (Zahoor, 2026-11-28). full_height: each lift from FFL to next FFL. to_soffit: each lift from FFL to underside of the slab above. RT-TOP runs RT FFL to underside of the lift lid in both (roof slab not deducted at the core, lid measured with slabs), following Zahoor's sheet. CW2 owns the CW2-side corners, CW3/CW4 own the CW1-side corners (CW1 = 2.10, as Zahoor's sheet). FFL used as slab top.",
  "sources": {
   "A": "architectural",
   "S": "structural"
@@ -38,7 +38,7 @@
    "kind": "text",
    "text": "RL+43,911",
    "status": "Provisional",
-   "note": "lift pit RL; taken as top of pit base = base of walls (interpretation, confirm on A1101)"
+   "note": "lift pit RL; base of walls (Zahoor's sheet pit lift 1.25 agrees within 6 mm)"
   },
   "rl_gf": {
    "value": 45.155,
@@ -96,122 +96,113 @@
    "kind": "text",
    "text": "+66,355"
   },
-  "rl_shaft_top": {
-   "value": 67.155,
-   "unit": "m",
-   "sheet": "A1001",
-   "kind": "text",
-   "text": "RL+67,155",
-   "status": "Unresolved",
-   "note": "conflicts with A1001 dimension chain (23,024 overall, 580 above roof) giving +66.935; awaiting operator"
-  },
   "door_w": {
-   "value": 1.05,
+   "value": 1.2,
    "unit": "m",
-   "sheet": "A1001",
-   "kind": "text",
-   "text": "1,050",
-   "note": "'1,050 OPENING'"
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': lift door 1.20 wide; A1001 shows '1,050 OPENING'",
+   "status": "Unresolved"
   },
   "door_h": {
-   "value": 2.205,
+   "value": 2.2,
    "unit": "m",
-   "sheet": "A1001",
-   "kind": "text",
-   "text": "2,205",
-   "note": "'2,205 OPENING'"
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': lift door 2.20 high; A1001 shows '2,205 OPENING'",
+   "status": "Unresolved"
   },
   "grade_low": {
    "value": 0,
    "unit": "N50",
    "sheet": "S4.01",
-   "kind": "vector",
-   "note": "'N50 UNO' footing to Level 2 (stroked text, read visually)"
+   "kind": "operator_confirmed",
+   "note": "'N50 UNO' footing to Level 2 (stroked text, read visually); confirmed by Zahoor's takeoff sheet"
   },
   "grade_high": {
    "value": 0,
    "unit": "N40",
    "sheet": "S4.01",
-   "kind": "vector",
-   "note": "'N40 UNO' Level 2 to roof (stroked text, read visually)"
+   "kind": "operator_confirmed",
+   "note": "'N40 UNO' Level 2 to roof (stroked text, read visually); confirmed by Zahoor's takeoff sheet"
   },
   "slab_gf": {
-   "value": 0.15,
+   "value": 0.2,
    "unit": "m",
-   "sheet": "S6.01",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "'150' slab tag beside core (stroked text, read visually)"
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': bar lengths use 0.20 GF slab; but pit lift uses full 1.25 with no deduction",
+   "status": "Unresolved"
   },
   "slab_l1": {
    "value": 0.6,
    "unit": "m",
    "sheet": "S6.02",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "'600' slab tag beside core; general note says 500 U.N.O."
+   "kind": "operator_confirmed",
+   "note": "'600' slab tag beside core; general note says 500 U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
   },
   "slab_l2": {
    "value": 0.23,
    "unit": "m",
    "sheet": "S6.03",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "note: internal slabs 230 thick U.N.O."
+   "kind": "operator_confirmed",
+   "note": "note: internal slabs 230 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
   },
   "slab_l3": {
    "value": 0.3,
    "unit": "m",
    "sheet": "S6.04",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "note: internal slabs 300 thick U.N.O."
+   "kind": "operator_confirmed",
+   "note": "note: internal slabs 300 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
   },
   "slab_l4": {
    "value": 0.25,
    "unit": "m",
    "sheet": "S6.05",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "note: internal slabs 250 thick U.N.O."
+   "kind": "operator_confirmed",
+   "note": "note: internal slabs 250 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
   },
   "slab_l5": {
    "value": 0.23,
    "unit": "m",
    "sheet": "S6.06",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "note: internal slabs 230 thick U.N.O."
+   "kind": "operator_confirmed",
+   "note": "note: internal slabs 230 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
   },
   "slab_rt": {
    "value": 0.25,
    "unit": "m",
    "sheet": "S6.07",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "note: internal slabs 250 thick U.N.O."
+   "kind": "operator_confirmed",
+   "note": "note: internal slabs 250 thick U.N.O.; confirmed by Zahoor's takeoff sheet 'For Claude. all walls.xlsx'"
   },
-  "slab_roof": {
-   "value": 0.22,
+  "lid_underside_above_roof": {
+   "value": 0.58,
    "unit": "m",
-   "sheet": "S6.08",
-   "kind": "vector",
-   "status": "Provisional",
-   "note": "note: all slabs 220 THK U.N.O."
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "580",
+   "note": "lift section dimension chain above Roof FFL; Zahoor's sheet uses 0.60 scaled from S4.01 (20 mm difference)"
   },
-  "slab_lid": {
-   "value": 0.0,
+  "tail_cw2": {
+   "value": 1.78,
    "unit": "m",
-   "sheet": "-",
-   "kind": "vector",
-   "status": "Unresolved",
-   "note": "lift shaft lid slab thickness not found on any sheet"
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': CW2 tail past CW4, pit to L1"
+  },
+  "ext_l3_rt": {
+   "value": 0.65,
+   "unit": "m",
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx': CW1 and CW2 extension past CW4, L3 to RT"
   }
  },
  "pieces": [
   {
    "mark": "CW1",
-   "length": "inner_x + 2*wall_thk",
+   "length": "inner_x",
    "thk": "wall_thk"
   },
   {
@@ -221,13 +212,45 @@
   },
   {
    "mark": "CW3",
-   "length": "inner_y",
+   "length": "inner_y + wall_thk",
    "thk": "wall_thk"
   },
   {
    "mark": "CW4",
-   "length": "inner_y",
+   "length": "inner_y + wall_thk",
    "thk": "wall_thk"
+  },
+  {
+   "mark": "CW2",
+   "length": "tail_cw2",
+   "thk": "wall_thk",
+   "lifts": [
+    "PIT",
+    "GF"
+   ],
+   "part": "tail"
+  },
+  {
+   "mark": "CW1",
+   "length": "ext_l3_rt",
+   "thk": "wall_thk",
+   "lifts": [
+    "L3",
+    "L4",
+    "L5"
+   ],
+   "part": "extension"
+  },
+  {
+   "mark": "CW2",
+   "length": "ext_l3_rt",
+   "thk": "wall_thk",
+   "lifts": [
+    "L3",
+    "L4",
+    "L5"
+   ],
+   "part": "extension"
   }
  ],
  "lifts": [
@@ -235,74 +258,67 @@
    "name": "PIT",
    "base": "rl_pit",
    "top": "rl_gf",
-   "grade": "grade_low",
-   "slab_above": "slab_gf"
+   "slab_above": "slab_gf",
+   "grade": "grade_low"
   },
   {
    "name": "GF",
    "base": "rl_gf",
    "top": "rl_l1",
-   "grade": "grade_low",
-   "slab_above": "slab_l1"
+   "slab_above": "slab_l1",
+   "grade": "grade_low"
   },
   {
    "name": "L1",
    "base": "rl_l1",
    "top": "rl_l2",
-   "grade": "grade_low",
-   "slab_above": "slab_l2"
+   "slab_above": "slab_l2",
+   "grade": "grade_low"
   },
   {
    "name": "L2",
    "base": "rl_l2",
    "top": "rl_l3",
-   "grade": "grade_high",
-   "slab_above": "slab_l3"
+   "slab_above": "slab_l3",
+   "grade": "grade_high"
   },
   {
    "name": "L3",
    "base": "rl_l3",
    "top": "rl_l4",
-   "grade": "grade_high",
-   "slab_above": "slab_l4"
+   "slab_above": "slab_l4",
+   "grade": "grade_high"
   },
   {
    "name": "L4",
    "base": "rl_l4",
    "top": "rl_l5",
-   "grade": "grade_high",
-   "slab_above": "slab_l5"
+   "slab_above": "slab_l5",
+   "grade": "grade_high"
   },
   {
    "name": "L5",
    "base": "rl_l5",
    "top": "rl_rt",
-   "grade": "grade_high",
-   "slab_above": "slab_rt"
+   "slab_above": "slab_rt",
+   "grade": "grade_high"
   },
   {
-   "name": "RT",
+   "name": "RT-TOP",
    "base": "rl_rt",
-   "top": "rl_roof",
-   "grade": "grade_high",
-   "slab_above": "slab_roof"
-  },
-  {
-   "name": "TOP",
-   "base": "rl_roof",
-   "top": "rl_shaft_top",
-   "grade": "grade_high",
-   "slab_above": "slab_lid"
+   "top": "rl_roof + lid_underside_above_roof",
+   "slab_above": null,
+   "grade": "grade_high"
   }
  ],
  "openings": [
   {
-   "wall": "CW2",
+   "wall": "CW1",
    "lift": "GF",
    "count": 1
   },
   {
-   "wall": "CW1",
+   "wall": "CW2",
    "lift": "GF",
    "count": 1
   },
@@ -333,12 +349,12 @@
   },
   {
    "wall": "CW2",
-   "lift": "RT",
+   "lift": "RT-TOP",
    "count": 1
   }
  ],
- "openings_source": "A1001 lift plans (door dims per level, GF both sides) agree with S4.01 elevations (CW2 every level, CW1 at GF)",
- "openings_status": "Provisional",
+ "openings_source": "A1001 lift plans and S4.01 elevations; confirmed by Zahoor's sheet",
+ "openings_status": "Verified",
  "checks": [
   {
    "what": "outer plan matches structural geometry",
@@ -349,5 +365,31 @@
    ],
    "result": "S6.02 calibration Verified: scaled 2497.7 x 2747.4"
   }
- ]
+ ],
+ "reference": {
+  "source": "Zahoor's takeoff sheet 'For Claude. all walls.xlsx'",
+  "convention": "to_soffit",
+  "m3": {
+   "CW1": {
+    "PIT": 0.525,
+    "GF": 0.564,
+    "L1": 1.163,
+    "L2": 1.134,
+    "L3": 1.513,
+    "L4": 1.524,
+    "L5": 1.513,
+    "RT-TOP": 1.512
+   },
+   "CW2": {
+    "PIT": 1.07,
+    "GF": 1.698,
+    "L1": 0.857,
+    "L2": 0.822,
+    "L3": 1.205,
+    "L4": 1.217,
+    "L5": 1.205,
+    "RT-TOP": 1.272
+   }
+  }
+ }
 }

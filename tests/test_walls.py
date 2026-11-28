@@ -32,10 +32,11 @@ def test_lift_volume_and_opening_deduction():
     lifts = [Lift("GF", val(45.155), val(48.355), "N50", P)]
     ops = [Opening("CW2", "GF", val(1.05), val(2.205), Value(2, "No.", V, "t"))]
     res, excs = wall_concrete(CORE, lifts, ops, T)
-    r = res[0]
     assert excs == []
+    assert [x.wall for x in res] == ["CW1", "CW2", "CW3", "CW4"]
+    r = res[1]
     assert r.height_m == pytest.approx(3.2)
-    assert r.gross_m3 == pytest.approx(1.94 * 3.2)
+    assert r.gross_m3 == pytest.approx(0.5 * 3.2)
     assert r.openings_m3 == pytest.approx(2 * 1.05 * 2.205 * 0.2)
     assert r.net_m3 == pytest.approx(r.gross_m3 - r.openings_m3)
     assert r.status is V                       # grade status does not weaken the volume
@@ -45,7 +46,7 @@ def test_lift_volume_and_opening_deduction():
 def test_status_is_weakest_input_and_totals_separate():
     lifts = [Lift("A", val(0), val(3)), Lift("B", val(3), val(6, P)), Lift("C", val(6), val(7, U))]
     res, _ = wall_concrete(CORE, lifts, [], T)
-    assert [r.status for r in res] == [V, P, U]
+    assert [r.status for r in res if r.wall == "CW1"] == [V, P, U]
     t = totals(res)
     assert t["Verified"] == pytest.approx(1.94 * 3)
     assert t["Provisional"] == pytest.approx(1.94 * 3)
@@ -58,6 +59,16 @@ def test_bad_geometry_is_reported():
            Opening("CW2", "Z", val(1), val(2), Value(1, "No.", V, "t"))]
     _, excs = wall_concrete(CORE, lifts, ops, T)
     assert {e.code for e in excs} == {"QTY_NEGATIVE_HEIGHT", "QTY_OPENING_TALLER_THAN_LIFT", "QTY_OPENING_NO_LIFT"}
+
+
+def test_tails_and_extensions_only_in_their_lifts():
+    tail = WallPiece("CW2", val(1.78), T, frozenset({"A"}), "tail")
+    lifts = [Lift("A", val(0), val(1)), Lift("B", val(1), val(2))]
+    res, _ = wall_concrete(CORE + [tail], lifts, [], T)
+    cw2 = {r.lift: r.net_m3 for r in res if r.wall == "CW2"}
+    assert cw2["A"] == pytest.approx((2.5 + 1.78) * 0.2)
+    assert cw2["B"] == pytest.approx(2.5 * 0.2)
+    assert plan_area_check(CORE + [tail], (2.5, 2.75), (2.1, 2.35)) is None   # tails are not core
 
 
 def test_evaluate_expression_status():

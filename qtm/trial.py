@@ -5,6 +5,7 @@ Every input value names its source sheet and how it was read:
                  present on that sheet, and the value starts as Verified.
 - kind "vector": drawn as stroked lines (no PDF text), so it was read by eye or
                  by an AI. It is Provisional until the operator confirms it.
+- kind "operator": supplied or confirmed by the operator; Verified.
 - An explicit "status" in the file can always downgrade a value. It can never
   upgrade one.
 """
@@ -21,7 +22,7 @@ from pathlib import Path
 from . import store
 from .exception_register import QtmException, Severity
 from .pdf_source import open_readonly
-from .quantities.walls import Lift, LiftResult, Opening, Value, WallPiece, plan_area_check, totals, wall_concrete
+from .quantities.walls import Lift, LiftResult, Opening, Value, WallPiece, by_wall, plan_area_check, totals, wall_concrete
 from .status import Status
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
@@ -85,6 +86,9 @@ def load_values(spec: dict, con: sqlite3.Connection) -> tuple[dict[str, Value], 
             src = f"{v['sheet']} text '{v['text']}'" + (f" ({v['note']})" if v.get("note") else "")
         elif v["kind"] == "vector":
             st = Status.PROVISIONAL
+        elif v["kind"] in ("operator", "operator_confirmed"):
+            # the operator resolves uncertainty: a value they supplied or confirmed is Verified
+            st = Status.VERIFIED
         else:
             raise ValueError(f"{name}: unknown kind {v['kind']!r}")
         if "status" in v:
@@ -108,7 +112,8 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
     spec = json.loads(Path(spec_path).read_text())
     values, excs = load_values(spec, con)
     thk = values["wall_thk"]
-    pieces = [WallPiece(p["mark"], evaluate(p["length"], values), evaluate(p["thk"], values))
+    pieces = [WallPiece(p["mark"], evaluate(p["length"], values), evaluate(p["thk"], values),
+                        frozenset(p["lifts"]) if p.get("lifts") else None, p.get("part", "core"))
               for p in spec["pieces"]]
     chk = plan_area_check(pieces,
                           (evaluate("inner_x + 2*wall_thk", values).value, evaluate("inner_y + 2*wall_thk", values).value),
@@ -129,15 +134,41 @@ def run(spec_path: str | Path, con: sqlite3.Connection) -> tuple[list[TrialResul
     for conv in conventions:
         lifts = []
         for l in spec["lifts"]:
-            top = values[l["top"]]
-            if conv == "to_soffit":
+            top = evaluate(l["top"], values)
+            if conv == "to_soffit" and l.get("slab_above"):
                 top = evaluate(f"{l['top']} - {l['slab_above']}", values)
             g, gs = grade(l)
             lifts.append(Lift(l["name"], values[l["base"]], top, g, gs))
         res, e = wall_concrete(pieces, lifts, openings, thk)
         excs += e
         out.append(TrialResult(conv, res, totals(res)))
+    excs += compare_reference(spec, out)
     return out, excs
+
+
+REFERENCE_TOL_M3 = 0.005
+
+
+def compare_reference(spec: dict, results: list["TrialResult"]) -> list[QtmException]:
+    """Compare against an independent (e.g. manual) takeoff, wall by wall and lift by lift."""
+    ref = spec.get("reference")
+    if not ref:
+        return []
+    excs = []
+    res = next((r for r in results if r.convention == ref["convention"]), None)
+    if res is None:
+        return [QtmException("REF_NO_CONVENTION", Severity.ERROR, f"no {ref['convention']} results to compare")]
+    mine = {(x.wall, x.lift): x.net_m3 for x in res.lifts}
+    for wall, lifts in ref["m3"].items():
+        for lift, theirs in lifts.items():
+            ours = mine.get((wall, lift))
+            if ours is None:
+                excs.append(QtmException("REF_MISSING", Severity.ERROR, f"{wall} {lift}: reference has {theirs} m3, QTM has none"))
+            elif abs(ours - theirs) > REFERENCE_TOL_M3:
+                excs.append(QtmException("REF_DIFFERS", Severity.WARNING,
+                                         f"{wall} {lift}: QTM {ours:.3f} m3 vs reference {theirs:.3f} m3 ({ours - theirs:+.3f})",
+                                         evidence={"wall": wall, "lift": lift, "qtm": round(ours, 3), "reference": theirs}))
+    return excs
 
 
 def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir: str | Path, title: str) -> Path:
@@ -145,20 +176,22 @@ def write_reports(results: list[TrialResult], excs: list[QtmException], out_dir:
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "lift_core_concrete.csv", "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["convention", "lift", "height_m", "gross_m3", "openings_m3", "net_m3", "status", "grade",
+        w.writerow(["convention", "wall", "lift", "height_m", "gross_m3", "openings_m3", "net_m3", "status", "grade",
                     "grade_status", "sources"])
         for r in results:
             for x in r.lifts:
-                w.writerow([r.convention, x.lift, f"{x.height_m:.3f}", f"{x.gross_m3:.3f}", f"{x.openings_m3:.3f}",
+                w.writerow([r.convention, x.wall, x.lift, f"{x.height_m:.3f}", f"{x.gross_m3:.3f}", f"{x.openings_m3:.3f}",
                             f"{x.net_m3:.3f}", x.status.value, x.grade, x.grade_status.value, " ; ".join(x.inputs)])
     md = [f"# {title}", ""]
     for r in results:
         md += [f"## Convention: {r.convention.replace('_', ' ')}", "",
-               "| Lift | Height m | Gross m³ | Openings m³ | Net m³ | Status | Grade |",
-               "|---|---:|---:|---:|---:|---|---|"]
+               "| Wall | Lift | Height m | Gross m³ | Openings m³ | Net m³ | Status | Grade |",
+               "|---|---|---:|---:|---:|---:|---|---|"]
         for x in r.lifts:
-            md.append(f"| {x.lift} | {x.height_m:.3f} | {x.gross_m3:.3f} | {x.openings_m3:.3f} | {x.net_m3:.3f} | "
+            md.append(f"| {x.wall} | {x.lift} | {x.height_m:.3f} | {x.gross_m3:.3f} | {x.openings_m3:.3f} | {x.net_m3:.3f} | "
                       f"{x.status.value} | {x.grade} ({x.grade_status.value}) |")
+        md += ["", "| Total by wall | m³ |", "|---|---:|"]
+        md += [f"| {k} | {v:.3f} |" for k, v in by_wall(r.lifts).items()]
         md += ["", "| Total by status | m³ |", "|---|---:|"]
         md += [f"| {k} | {v:.3f} |" for k, v in r.totals.items()]
         md.append("")
