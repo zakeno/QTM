@@ -80,3 +80,20 @@ def test_architectural_register(tmp_path):
     assert (r["title"], r["revision"], r["scale_text"]) == ("GENERAL DETAILS LIFT DETAILS", "03", "A1 1:50, 1:100")
     assert store.current_calibration(c, r["id"])["status"] == "Unresolved"   # several view scales
     assert store.find_sheet(c, "A0301")["scale_text"] == "A1 1:100"
+
+
+@pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
+def test_lift_core_trial(tmp_path):
+    from qtm.trial import run
+    c = store.connect(tmp_path / "t.sqlite")
+    ingest(c, STRUCT, "structural")
+    ingest(c, ARCH, "architectural")
+    results, excs = run(Path(__file__).resolve().parents[1] / "trials" / "casula_lift_core.json", c)
+    full, soffit = results
+    assert full.convention == "full_height" and soffit.convention == "to_soffit"
+    # every 'text' input was found as real text on its sheet
+    assert not [e for e in excs if e.code in ("TRIAL_TEXT_NOT_FOUND", "TRIAL_SHEET_MISSING")]
+    assert sum(full.totals.values()) == pytest.approx(41.389, abs=0.001)
+    assert sum(soffit.totals.values()) == pytest.approx(37.063, abs=0.001)
+    assert full.totals["Unresolved"] == pytest.approx(1.552, abs=0.001)   # top lift: shaft top RL conflict
+    assert full.totals["Verified"] == 0          # nothing verified until the operator confirms inputs

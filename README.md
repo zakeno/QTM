@@ -15,6 +15,8 @@ resolves anything uncertain.
 | `qtm/ingest.py` | Ingests a package and re-calibrates a sheet when a written-dimension check is added. |
 | `qtm/status.py` | Verified / Provisional / Unresolved. Only Verified results count in verified totals. |
 | `qtm/exception_register.py` | Records every conflict or gap. None is ever resolved silently. |
+| `qtm/quantities/walls.py` | Wall concrete by lift: plan area × height, minus openings. Each result takes the status of its weakest input. |
+| `qtm/trial.py` + `trials/*.json` | Takeoff trials. Every input names its sheet and how it was read. Text inputs are checked against the PDF. |
 
 ### Calibration status rules
 - **Unresolved** when the sheet is N.T.S., AS SHOWN, states several scales, states no scale, or when any check disagrees. In that case nothing can be measured from the sheet.
@@ -29,6 +31,7 @@ qtm --db casula.sqlite ingest "structural.pdf" --geometry S6.02,S4.01
 qtm --db casula.sqlite ingest "Archi.pdf" --role architectural
 qtm --db casula.sqlite register
 qtm --db casula.sqlite exceptions --severity error
+qtm --db casula.sqlite trial trials/casula_lift_core.json --out reports
 qtm --db casula.sqlite check-dim --sheet S6.02 --written 2500 --p1 678.92,733 --p2 749.72,733 \
     --source text --reference "A1001 200+2100+200"
 ```

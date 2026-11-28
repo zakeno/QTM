@@ -1,0 +1,353 @@
+{
+ "name": "Casula lift core walls CW1-CW4, concrete",
+ "convention": "both",
+ "convention_note": "Both conventions reported (Zahoor, 2026-11-28). full_height: pit floor to top of shaft, split at architectural FFLs. to_soffit: each lift from FFL to underside of the slab above (FFL minus slab thickness); slab volume over the walls belongs to the slabs. Corners owned by CW1/CW2. FFL used as slab top (finishes/setdowns ignored).",
+ "sources": {
+  "A": "architectural",
+  "S": "structural"
+ },
+ "values": {
+  "wall_thk": {
+   "value": 0.2,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "200",
+   "note": "lift plans, every level; also S4.01 '200 THK. INSITU WALL'"
+  },
+  "inner_x": {
+   "value": 2.1,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "2,100",
+   "note": "INNER SHAFT"
+  },
+  "inner_y": {
+   "value": 2.35,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "2,350",
+   "note": "INNER SHAFT"
+  },
+  "rl_pit": {
+   "value": 43.911,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "RL+43,911",
+   "status": "Provisional",
+   "note": "lift pit RL; taken as top of pit base = base of walls (interpretation, confirm on A1101)"
+  },
+  "rl_gf": {
+   "value": 45.155,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+45,155"
+  },
+  "rl_l1": {
+   "value": 48.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+48,355"
+  },
+  "rl_l2": {
+   "value": 51.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+51,355"
+  },
+  "rl_l3": {
+   "value": 54.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+54,355"
+  },
+  "rl_l4": {
+   "value": 57.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+57,355"
+  },
+  "rl_l5": {
+   "value": 60.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+60,355"
+  },
+  "rl_rt": {
+   "value": 63.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+63,355"
+  },
+  "rl_roof": {
+   "value": 66.355,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "+66,355"
+  },
+  "rl_shaft_top": {
+   "value": 67.155,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "RL+67,155",
+   "status": "Unresolved",
+   "note": "conflicts with A1001 dimension chain (23,024 overall, 580 above roof) giving +66.935; awaiting operator"
+  },
+  "door_w": {
+   "value": 1.05,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "1,050",
+   "note": "'1,050 OPENING'"
+  },
+  "door_h": {
+   "value": 2.205,
+   "unit": "m",
+   "sheet": "A1001",
+   "kind": "text",
+   "text": "2,205",
+   "note": "'2,205 OPENING'"
+  },
+  "grade_low": {
+   "value": 0,
+   "unit": "N50",
+   "sheet": "S4.01",
+   "kind": "vector",
+   "note": "'N50 UNO' footing to Level 2 (stroked text, read visually)"
+  },
+  "grade_high": {
+   "value": 0,
+   "unit": "N40",
+   "sheet": "S4.01",
+   "kind": "vector",
+   "note": "'N40 UNO' Level 2 to roof (stroked text, read visually)"
+  },
+  "slab_gf": {
+   "value": 0.15,
+   "unit": "m",
+   "sheet": "S6.01",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "'150' slab tag beside core (stroked text, read visually)"
+  },
+  "slab_l1": {
+   "value": 0.6,
+   "unit": "m",
+   "sheet": "S6.02",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "'600' slab tag beside core; general note says 500 U.N.O."
+  },
+  "slab_l2": {
+   "value": 0.23,
+   "unit": "m",
+   "sheet": "S6.03",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "note: internal slabs 230 thick U.N.O."
+  },
+  "slab_l3": {
+   "value": 0.3,
+   "unit": "m",
+   "sheet": "S6.04",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "note: internal slabs 300 thick U.N.O."
+  },
+  "slab_l4": {
+   "value": 0.25,
+   "unit": "m",
+   "sheet": "S6.05",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "note: internal slabs 250 thick U.N.O."
+  },
+  "slab_l5": {
+   "value": 0.23,
+   "unit": "m",
+   "sheet": "S6.06",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "note: internal slabs 230 thick U.N.O."
+  },
+  "slab_rt": {
+   "value": 0.25,
+   "unit": "m",
+   "sheet": "S6.07",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "note: internal slabs 250 thick U.N.O."
+  },
+  "slab_roof": {
+   "value": 0.22,
+   "unit": "m",
+   "sheet": "S6.08",
+   "kind": "vector",
+   "status": "Provisional",
+   "note": "note: all slabs 220 THK U.N.O."
+  },
+  "slab_lid": {
+   "value": 0.0,
+   "unit": "m",
+   "sheet": "-",
+   "kind": "vector",
+   "status": "Unresolved",
+   "note": "lift shaft lid slab thickness not found on any sheet"
+  }
+ },
+ "pieces": [
+  {
+   "mark": "CW1",
+   "length": "inner_x + 2*wall_thk",
+   "thk": "wall_thk"
+  },
+  {
+   "mark": "CW2",
+   "length": "inner_x + 2*wall_thk",
+   "thk": "wall_thk"
+  },
+  {
+   "mark": "CW3",
+   "length": "inner_y",
+   "thk": "wall_thk"
+  },
+  {
+   "mark": "CW4",
+   "length": "inner_y",
+   "thk": "wall_thk"
+  }
+ ],
+ "lifts": [
+  {
+   "name": "PIT",
+   "base": "rl_pit",
+   "top": "rl_gf",
+   "grade": "grade_low",
+   "slab_above": "slab_gf"
+  },
+  {
+   "name": "GF",
+   "base": "rl_gf",
+   "top": "rl_l1",
+   "grade": "grade_low",
+   "slab_above": "slab_l1"
+  },
+  {
+   "name": "L1",
+   "base": "rl_l1",
+   "top": "rl_l2",
+   "grade": "grade_low",
+   "slab_above": "slab_l2"
+  },
+  {
+   "name": "L2",
+   "base": "rl_l2",
+   "top": "rl_l3",
+   "grade": "grade_high",
+   "slab_above": "slab_l3"
+  },
+  {
+   "name": "L3",
+   "base": "rl_l3",
+   "top": "rl_l4",
+   "grade": "grade_high",
+   "slab_above": "slab_l4"
+  },
+  {
+   "name": "L4",
+   "base": "rl_l4",
+   "top": "rl_l5",
+   "grade": "grade_high",
+   "slab_above": "slab_l5"
+  },
+  {
+   "name": "L5",
+   "base": "rl_l5",
+   "top": "rl_rt",
+   "grade": "grade_high",
+   "slab_above": "slab_rt"
+  },
+  {
+   "name": "RT",
+   "base": "rl_rt",
+   "top": "rl_roof",
+   "grade": "grade_high",
+   "slab_above": "slab_roof"
+  },
+  {
+   "name": "TOP",
+   "base": "rl_roof",
+   "top": "rl_shaft_top",
+   "grade": "grade_high",
+   "slab_above": "slab_lid"
+  }
+ ],
+ "openings": [
+  {
+   "wall": "CW2",
+   "lift": "GF",
+   "count": 1
+  },
+  {
+   "wall": "CW1",
+   "lift": "GF",
+   "count": 1
+  },
+  {
+   "wall": "CW2",
+   "lift": "L1",
+   "count": 1
+  },
+  {
+   "wall": "CW2",
+   "lift": "L2",
+   "count": 1
+  },
+  {
+   "wall": "CW2",
+   "lift": "L3",
+   "count": 1
+  },
+  {
+   "wall": "CW2",
+   "lift": "L4",
+   "count": 1
+  },
+  {
+   "wall": "CW2",
+   "lift": "L5",
+   "count": 1
+  },
+  {
+   "wall": "CW2",
+   "lift": "RT",
+   "count": 1
+  }
+ ],
+ "openings_source": "A1001 lift plans (door dims per level, GF both sides) agree with S4.01 elevations (CW2 every level, CW1 at GF)",
+ "openings_status": "Provisional",
+ "checks": [
+  {
+   "what": "outer plan matches structural geometry",
+   "sheet": "S6.02",
+   "written_mm": [
+    2500,
+    2750
+   ],
+   "result": "S6.02 calibration Verified: scaled 2497.7 x 2747.4"
+  }
+ ]
+}

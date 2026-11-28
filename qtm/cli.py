@@ -66,6 +66,18 @@ def _cmd_check_dim(a: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_trial(a: argparse.Namespace) -> int:
+    import json as _json
+
+    from .trial import run, write_reports
+    con = store.connect(a.db)
+    results, excs = run(a.spec, con)
+    title = _json.loads(open(a.spec).read())["name"]
+    path = write_reports(results, excs, a.out, title)
+    print(path.read_text())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="qtm")
     p.add_argument("--db", default="qtm.sqlite", help="project database (default qtm.sqlite)")
@@ -93,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--source", default="operator", choices=["operator", "ocr", "text"])
     s.add_argument("--reference", default="")
     s.set_defaults(fn=_cmd_check_dim)
+
+    s = sub.add_parser("trial", help="run a takeoff trial file and write reports")
+    s.add_argument("spec")
+    s.add_argument("--out", default="reports")
+    s.set_defaults(fn=_cmd_trial)
 
     a = p.parse_args(argv)
     return a.fn(a)
