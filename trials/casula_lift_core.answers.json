@@ -1,0 +1,131 @@
+{
+ "door_w": {
+  "value": 1.2,
+  "previous": 1.2,
+  "note": "Zahoor's choice in thread: kept 1.20 (structural opening; A1001 1,050 is clear door, S4.01 scales ~1.18)",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "door_h": {
+  "value": 2.2,
+  "previous": 2.2,
+  "note": "Zahoor's choice in thread: kept 2.20 (S4.01 scales 2.205-2.245)",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "tail_cw2": {
+  "value": 1.8,
+  "previous": 1.78,
+  "note": "Zahoor's choice in thread: measured 1.803 on S6.01/S6.02",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "ext_l3_rt": {
+  "value": 0.64,
+  "previous": 0.65,
+  "note": "Zahoor's choice in thread: measured 0.639 on S6.05-S6.07",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "slab_gf": {
+  "value": 0.2,
+  "previous": 0.2,
+  "note": "Zahoor's choice in thread: GF slab 0.20 deducted from pit lift",
+  "answered_at": "2026-11-28T13:47:24+00:00"
+ },
+ "lid_underside_above_roof": {
+  "value": 0.58,
+  "previous": 0.58,
+  "note": "Zahoor's choice in thread: A1001 written 580",
+  "answered_at": "2026-11-28T13:47:24+00:00",
+  "sheet": "A1001",
+  "revision": "03",
+  "sha256": "14ed4a4b6b1155fa4ea82594371873cd245aa65b796f0b99a1be6c44e4c42936"
+ },
+ "rl_pit": {
+  "value": 43.911,
+  "previous": 43.911,
+  "note": "Zahoor's choice in thread: pit wall 1.244 high (A1001 RL+43,911 to +45,155)",
+  "answered_at": "2026-11-28T13:47:24+00:00",
+  "sheet": "A1001",
+  "revision": "03",
+  "sha256": "14ed4a4b6b1155fa4ea82594371873cd245aa65b796f0b99a1be6c44e4c42936"
+ },
+ "grade_low": {
+  "value": 0.0,
+  "previous": 0.0,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S4.01",
+  "revision": "1",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "grade_high": {
+  "value": 0.0,
+  "previous": 0.0,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S4.01",
+  "revision": "1",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "slab_l1": {
+  "value": 0.6,
+  "previous": 0.6,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S6.02",
+  "revision": "2",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "slab_l2": {
+  "value": 0.23,
+  "previous": 0.23,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S6.03",
+  "revision": "2",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "slab_l3": {
+  "value": 0.3,
+  "previous": 0.3,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S6.04",
+  "revision": "2",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "slab_l4": {
+  "value": 0.25,
+  "previous": 0.25,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S6.05",
+  "revision": "2",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "slab_l5": {
+  "value": 0.23,
+  "previous": 0.23,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S6.06",
+  "revision": "2",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "slab_rt": {
+  "value": 0.25,
+  "previous": 0.25,
+  "note": "from Zahoor's own takeoff sheet 'For Claude. all walls.xlsx' (uploaded 2026-11-28); recorded as an answer when trial-file values stopped counting as Verified (audit H5)",
+  "answered_at": "2026-11-28T14:09+00:00",
+  "sheet": "S6.07",
+  "revision": "2",
+  "sha256": "17dde8d685c15e8c4df25905ba2522a4077a9a5b39a0db72bae39ed4c04ffdc4"
+ },
+ "ssl_gf": {
+  "value": 45.115,
+  "previous": 45.155,
+  "note": "Zahoor's choice in thread: GF structural slab at the lift core is SSL +45.115 (A0402 tag), not the +45.155 door threshold",
+  "answered_at": "2026-11-28T14:40+00:00",
+  "sheet": "A0402",
+  "revision": "08",
+  "sha256": "14ed4a4b6b1155fa4ea82594371873cd245aa65b796f0b99a1be6c44e4c42936"
+ }
+}

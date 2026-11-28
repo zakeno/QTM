@@ -1,1 +1,86 @@
-# QTM
+# QTM — Quantity Takeoff Machine
+
+A local quantity takeoff assistant for reinforced concrete, working from 2D PDF drawings.
+It runs fully offline: Python does all the measuring and calculating, and the operator
+resolves anything uncertain.
+
+## v0.1 scope (Trial 1: lift core walls, concrete)
+
+| Module | What it does |
+|---|---|
+| `qtm/pdf_source.py` | Opens PDFs read-only and hashes them. Extracts text spans and vector paths in *sheet coordinates* (points, top-left origin, page rotation applied). |
+| `qtm/titleblock.py` | Builds the drawing register from title blocks, using a template for each consultant (Stronghold, Texco). Cross-checks each sheet against its revision schedule and its Regulated Design Record. |
+| `qtm/scale.py` | Calibrates scale from four sources: the stated scale, the sheet size, the 0–50 mm print ruler, and written dimensions compared against geometry. |
+| `qtm/store.py` | SQLite storage for documents, sheets, text, paths, calibrations (append-only) and exceptions. |
+| `qtm/ingest.py` | Ingests a package and re-calibrates a sheet when a written-dimension check is added. |
+| `qtm/status.py` | Verified / Provisional / Unresolved. Only Verified results count in verified totals. |
+| `qtm/exception_register.py` | Records every conflict or gap. None is ever resolved silently. |
+| `qtm/geometry.py` | Finds the hatched wall fills around a shaft on a plan and measures them: inner size, thickness on each side, and tails or extensions. On elevations it finds openings (boxes with an X) and matches the level lines to the written RLs. |
+| `qtm/quantities/walls.py` | Wall concrete by lift: plan area × height, minus openings. Each result takes the status of its weakest input. |
+| `qtm/trial.py` + `trials/*.json` | Takeoff trials. Every input names its sheet and how it was read. Text inputs are checked against the PDF. |
+
+### Calibration status rules
+- **Unresolved** when the sheet is N.T.S., AS SHOWN, states several scales, states no scale, or when any check disagrees. In that case nothing can be measured from the sheet.
+- **Provisional** when the stated scale passes the sheet-size and ruler checks but has fewer than 2 written-dimension checks.
+- **Verified** when it has at least 2 written-dimension checks and they all agree. The tolerance is 0.5% of the written value, or 0.05 mm on paper if that is larger.
+
+## Usage
+
+```bash
+pip install -e .[dev]
+qtm --db casula.sqlite ingest "structural.pdf" --geometry S6.02,S4.01
+qtm --db casula.sqlite ingest "Archi.pdf" --role architectural
+qtm --db casula.sqlite register
+qtm --db casula.sqlite exceptions --severity error
+qtm --db casula.sqlite trial trials/casula_lift_core.json --out reports
+qtm --db casula.sqlite check-dim --sheet S6.02 --written 2500 --p1 678.92,733 --p2 749.72,733 \
+    --source text --reference "A1001 200+2100+200"
+```
+
+## What the program needs from you
+
+```bash
+qtm --db casula.sqlite questions trials/casula_lift_core.json   # list open questions
+qtm --db casula.sqlite review trials/casula_lift_core.json      # answer them one by one
+```
+
+`questions` and `review` show each input it can't treat as Verified, with the reason, the drawing it came from,
+and the sheets to check (`see:`). Those are the sheets named in the trial file, then sheets whose title matches,
+then sheets whose PDF text mentions the topic.
+Press Enter to confirm the value, type a new value, or add a note after `#`.
+Answers are saved to `trials/<trial>.answers.json` with a timestamp, the old value, your note, and the revision and
+file fingerprint of the sheet the value comes from. They become Verified, and the report is regenerated.
+
+Safety rules (from the 2026-11-29 audit):
+
+- Values typed into the trial file (kind `operator`) are Provisional until you answer them. Only the answers file
+  makes them Verified.
+- A `text` value is Verified only if the quoted text is on the sheet and says the same number.
+- An answer goes stale, and becomes a question again, when its sheet's revision or file changes, or when the
+  trial file's value changes.
+- Before measuring, each PDF is checked against the fingerprint taken at ingest. When a newer package is
+  ingested, its sheets supersede older revisions. A newer package with an older revision is refused.
+- Any error about a wall or lift (missing plan, opening count, negative height and so on) makes that result
+  Unresolved, so it can't enter the Verified total.
+- Plans are calibrated from the stated scale, sheet size, the printed ruler, any `check-dim` checks you stored, and
+  the written core size. Re-ingesting the same PDF keeps those checks and any exceptions you resolved.
+- Each wall face is probed at nine points. A thickness that varies, a fill that reaches the search window's edge,
+  or a piece past the core that is not wall-thick is an error on that wall and lift.
+- Openings on the elevations that can't be placed on a wall and floor are reported (not deducted). Each opening
+  in the trial file may give its own `width`/`height`; the default is `door_w` x `door_h`.
+- Floor levels: a value of kind `ssl` reads the structural slab level at the core from the `SSL +48,355` tags on
+  an architectural setout plan (nearest tag to `ssl_search.near`, within `max_offset_m` of the FFL).
+  `levels_ssl` maps each level to its SSL. A tag farther than `near_mm`, or two different tags about as close,
+  becomes a question. Levels left at FFL are reported (or listed under `ffl_kept` with the reason), and
+  `setdowns` can still lower a level by hand.
+- Every report states its run time, code commit, trial and answers files, and each drawing's revision and
+  fingerprint. Each run and its exceptions are saved in the database (`trial_runs`, `trial_exceptions`).
+
+## Tests
+
+```bash
+pytest                                     # synthetic drawings only
+QTM_SAMPLE_DIR=/path/to/pdfs pytest        # also the Casula regression tests
+```
+
+Drawings are client documents and are never committed (see `.gitignore`).
