@@ -76,6 +76,15 @@ Safety rules (from the 2026-11-29 audit):
 - Every report states its run time, code commit, trial and answers files, and each drawing's revision and
   fingerprint. Each run and its exceptions are saved in the database (`trial_runs`, `trial_exceptions`).
 
+## Formwork
+
+A trial with a `formwork` section also writes `lift_core_formwork.md` and `.csv`: the contact area per wall
+per lift. It covers the shaft face, the outer face, stop-ends of tails and extensions, and the strip a tail
+or extension covers on the wall it runs into (`abuts`). Openings are deducted and reveals added. Four rules
+are your decisions and are asked in `review`: shaft face floor to floor, deduct openings, add reveals, and
+whether the outside of the pit is formed. The faces must add up to the wall outlines measured on each plan,
+or that lift is Unresolved (`FW_PERIMETER_DIFFERS`).
+
 ## Tests
 
 ```bash

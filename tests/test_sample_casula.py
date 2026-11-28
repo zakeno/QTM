@@ -159,5 +159,26 @@ def test_lift_core_trial_with_operator_answers(tmp_path):
     assert sum(soffit.totals.values()) == pytest.approx(39.875, abs=0.001)
     assert {lr.lift: round(lr.height_m, 3) for lr in soffit.lifts if lr.wall == "CW1"} == {
         "PIT": 1.004, "GF": 2.64, "L1": 2.77, "L2": 2.7, "L3": 2.75, "L4": 2.77, "L5": 2.75, "RT-TOP": 3.58}
-    assert {e.code for e in excs} <= {"MEAS_OPENING_SIZE", "REF_DIFFERS", "CAL_NOT_VERIFIED", "QTY_FFL_KEPT"}
+    assert {e.code for e in excs} <= {"MEAS_OPENING_SIZE", "REF_DIFFERS", "CAL_NOT_VERIFIED", "QTY_FFL_KEPT",
+                                      "TRIAL_INPUT_PROVISIONAL"}
+    # the only open inputs are the four formwork rules, which do not touch concrete
+    assert all(e.message.startswith("fw_") for e in excs if e.code == "TRIAL_INPUT_PROVISIONAL")
     assert all(m.calibration_checks == "ruler ok, 2 of 2 written" for m in full.measures)
+
+
+@pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
+def test_lift_core_formwork(tmp_path):
+    """Formwork faces add up to the outlines measured on every plan; totals are locked in.
+    Until Zahoor answers the four formwork rules, every formwork result is Provisional."""
+    from qtm.status import Status
+    from qtm.trial import run
+    c = store.connect(tmp_path / "t.sqlite")
+    ingest(c, STRUCT, "structural")
+    ingest(c, ARCH, "architectural")
+    results, excs = run(TRIAL, c)
+    assert not [e for e in excs if e.code.startswith("FW_")]
+    full, soffit = results
+    assert sum(full.formwork_totals.values()) == pytest.approx(452.424, abs=0.001)
+    assert sum(soffit.formwork_totals.values()) == pytest.approx(426.045, abs=0.001)
+    cw2_pit = next(f for f in soffit.formwork if (f.wall, f.lift) == ("CW2", "PIT"))
+    assert (round(cw2_pit.outer_m2, 3), round(cw2_pit.ends_m2, 3)) == (6.124, 0.201)   # 2.5 + 2 x 1.8 tail sides

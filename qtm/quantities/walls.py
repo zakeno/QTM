@@ -132,7 +132,7 @@ def wall_concrete(pieces: list[WallPiece], lifts: list[Lift], openings: list[Ope
     return results, excs
 
 
-def apply_errors(results: list[LiftResult], excs: list[QtmException]) -> list[LiftResult]:
+def apply_errors(results: list, excs: list[QtmException], quantity: str = "concrete") -> list:
     """A result is Unresolved when any ERROR names it.
 
     An exception names results through its evidence: "wall" and/or "lift" pick
@@ -143,6 +143,8 @@ def apply_errors(results: list[LiftResult], excs: list[QtmException]) -> list[Li
         if e.severity is not Severity.ERROR:
             continue
         ev = e.evidence or {}
+        if ev.get("only", quantity) != quantity:     # e.g. a formwork-only problem
+            continue
         wall, lift = ev.get("wall"), ev.get("lift")
         if ev.get("scope") != "all" and wall is None and lift is None:
             continue

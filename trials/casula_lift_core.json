@@ -432,6 +432,42 @@
     "A1001"
    ],
    "keywords": []
+  },
+  "fw_shaft_full": {
+   "value": 1,
+   "unit": "1=yes/0=no",
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "formwork rule: shaft face formed floor to floor (no slab covers the shaft); 0 = to slab soffit like the outside",
+   "look": []
+  },
+  "fw_deduct_openings": {
+   "value": 1,
+   "unit": "1=yes/0=no",
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "formwork rule: door openings deducted from both faces",
+   "look": []
+  },
+  "fw_reveals": {
+   "value": 1,
+   "unit": "1=yes/0=no",
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "formwork rule: door reveals added: (2 jambs + head) x wall thickness",
+   "look": []
+  },
+  "fw_pit_outer": {
+   "value": 1,
+   "unit": "1=yes/0=no",
+   "sheet": "OPERATOR",
+   "kind": "operator",
+   "note": "formwork rule: outside of the pit walls formed; 0 = poured against the excavation",
+   "look": [
+    "S4.01",
+    "S2.01",
+    "A1101"
+   ]
   }
  },
  "pieces": [
@@ -463,7 +499,8 @@
     "PIT",
     "GF"
    ],
-   "part": "tail"
+   "part": "tail",
+   "abuts": "CW4"
   },
   {
    "mark": "CW1",
@@ -474,7 +511,8 @@
     "L4",
     "L5"
    ],
-   "part": "extension"
+   "part": "extension",
+   "abuts": "CW4"
   },
   {
    "mark": "CW2",
@@ -485,7 +523,8 @@
     "L4",
     "L5"
    ],
-   "part": "extension"
+   "part": "extension",
+   "abuts": "CW4"
   }
  ],
  "lifts": [
@@ -718,5 +757,57 @@
  },
  "ffl_kept": {
   "rl_roof": "only the top of RT-TOP uses it, as roof FFL + the 580 written on A1001 up to the underside of the lid"
+ },
+ "formwork": {
+  "note": "contact area per wall per lift. Shaft faces: inner_x (CW1, CW2), inner_y (CW3, CW4). Outer faces run the full outside width of each side (corners included). Tails and extensions add both sides and a stop-end, and cover a 200 strip of CW4's outer face.",
+  "faces": [
+   {
+    "mark": "CW1",
+    "kind": "shaft",
+    "length": "inner_x"
+   },
+   {
+    "mark": "CW1",
+    "kind": "outer",
+    "length": "inner_x + 2*wall_thk"
+   },
+   {
+    "mark": "CW2",
+    "kind": "shaft",
+    "length": "inner_x"
+   },
+   {
+    "mark": "CW2",
+    "kind": "outer",
+    "length": "inner_x + 2*wall_thk"
+   },
+   {
+    "mark": "CW3",
+    "kind": "shaft",
+    "length": "inner_y"
+   },
+   {
+    "mark": "CW3",
+    "kind": "outer",
+    "length": "inner_y + 2*wall_thk"
+   },
+   {
+    "mark": "CW4",
+    "kind": "shaft",
+    "length": "inner_y"
+   },
+   {
+    "mark": "CW4",
+    "kind": "outer",
+    "length": "inner_y + 2*wall_thk"
+   }
+  ],
+  "rules": {
+   "shaft_full_height": "fw_shaft_full",
+   "deduct_openings": "fw_deduct_openings",
+   "reveals": "fw_reveals",
+   "pit_outer_formed": "fw_pit_outer",
+   "pit_lift": "PIT"
+  }
  }
 }
