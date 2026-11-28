@@ -199,3 +199,44 @@ def test_program_finds_the_lift_core_and_names_its_walls_by_itself(con):
     faces = core_face_names(con, lift, alphabet)
     for sheet, f in faces.items():
         assert f.names == {"top": "CW1", "bottom": "CW2", "left": "CW3", "right": "CW4"}, sheet
+
+
+@pytest.mark.skipif(not ARCH.exists(), reason="architectural set not available")
+def test_generated_trial_file_gives_the_same_quantities_as_the_hand_written_one(tmp_path):
+    """The program writes the lift core trial file from the drawings. With the operator's
+    earlier answers to the same questions, every wall and lift matches the hand-written file."""
+    import json
+    from qtm.autotrial import generate, write
+    from qtm.shx import Alphabet
+    from qtm.trial import run
+    con = store.connect(tmp_path / "g.sqlite")
+    ingest(con, STRUCT, "structural")
+    ingest(con, ARCH, "architectural")
+    gen = generate(con, Alphabet.load(Path(__file__).resolve().parents[1] / "alphabets" / "stronghold_romans.json"))
+    v = gen.spec["values"]
+    assert {k: v[k]["text"] for k in ("inner_x", "inner_y", "wall_thk", "rl_gf", "rl_roof", "rl_pit",
+                                      "lid_underside_above_roof")} == \
+        {"inner_x": "2,100", "inner_y": "2,350", "wall_thk": "200", "rl_gf": "+45,155", "rl_roof": "+66,355",
+         "rl_pit": "RL+43,911", "lid_underside_above_roof": "580"}
+    assert gen.spec["measure"]["faces"] == {"top": "CW1", "bottom": "CW2", "left": "CW3", "right": "CW4"}
+    assert gen.spec["measure_openings"]["sheet"] == "S4.01"
+    assert {(o["wall"], o["lift"]) for o in gen.spec["openings"]} == \
+        {(o["wall"], o["lift"]) for o in json.loads(TRIAL.read_text())["openings"]}
+    assert [v[f"slab_{s}"]["value"] for s in ("l2", "l3", "l4", "l5", "rt")] == [0.23, 0.3, 0.25, 0.23, 0.25]
+    spec = tmp_path / "auto.json"
+    write(gen, spec)
+    hand_answers = json.loads(TRIAL.with_name(TRIAL.stem + ".answers.json").read_text())
+    rename = {"tail_cw2": ["ext_cw2_pit_gf"], "ext_l3_rt": ["ext_cw1_l3_l5", "ext_cw2_l3_l5"]}
+    answers = {}
+    for k, a in hand_answers.items():
+        for n in rename.get(k, [k]):
+            if n in v:
+                answers[n] = dict(a, previous=v[n]["value"])
+    (tmp_path / "auto.answers.json").write_text(json.dumps(answers))
+    hand, _ = run(TRIAL, con)
+    auto, _ = run(spec, con)
+    for h, a in zip(hand, auto):
+        assert {(l.wall, l.lift): round(l.net_m3, 4) for l in a.lifts} == \
+            {(l.wall, l.lift): round(l.net_m3, 4) for l in h.lifts}
+        assert a.totals == pytest.approx(h.totals)
+        assert a.formwork_totals == pytest.approx(h.formwork_totals)

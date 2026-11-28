@@ -268,3 +268,59 @@ def core_face_names(con: sqlite3.Connection, core: CoreRecord, alphabet) -> dict
         words = read_words(sheet_words(con, fc.sheet, docs), alphabet)
         out[fc.sheet] = name_faces(fc.measure.inner, fc.measure.outer, words)
     return out
+
+
+@dataclass
+class ElevationSheet:
+    sheet: str
+    walls: dict[str, tuple[float, float]]       # mark -> x range of its elevation (pt)
+    title_y: float                              # elevations are drawn above their titles
+    title_words: dict[str, tuple[float, float, float, float]]
+
+
+def find_elevations(con: sqlite3.Connection, marks: list[str], alphabet, role: str = "structural",
+                    title_scale: float = 1.3) -> ElevationSheet | None:
+    """The sheet that draws an elevation of each wall in marks, and where each one is.
+
+    Elevation sheets are found by title ("WALL ELEVATIONS ..."). On the sheet, each elevation
+    has a title under it that starts with the wall mark in larger text than the notes
+    ("CW1 200 THK UNO"). Each wall's elevation is taken as the band of the sheet nearer its
+    title than any other title, above the titles."""
+    from .shx import read_words
+    rows = con.execute("""SELECT s.drawing_number FROM sheets s JOIN documents d ON d.id = s.document_id
+                          WHERE d.role = ? AND upper(s.title) LIKE '%ELEVATION%'""", (role,)).fetchall()
+    docs: dict = {}
+    for r in rows:
+        words = read_words(sheet_words(con, r["drawing_number"], docs), alphabet)
+        heights = sorted(w.height for w in words if len(w.glyphs) >= 2)
+        if not heights:
+            continue
+        note_h = heights[len(heights) // 2]
+        titles = {}
+        for w in words:
+            if w.orientation == "h" and w.text in marks and w.height >= title_scale * note_h:
+                titles.setdefault(w.text, w.bbox)
+        if set(titles) != set(marks):
+            continue
+        # the whole title line ("CW1 200 THK UNO"), so its centre is the elevation's centre
+        line = [w for w in words if w.orientation == "h" and len(w.glyphs) >= 2]
+        for m, b in titles.items():
+            x0, y0, x1, y1 = b
+            grown = True
+            while grown:
+                grown = False
+                for w in line:
+                    wb = w.bbox
+                    if abs(wb[1] - y0) < 1 and abs(wb[3] - y1) < 1 and 0 <= wb[0] - x1 <= 2 * (y1 - y0):
+                        x1, grown = wb[2], True
+            titles[m] = (x0, y0, x1, y1)
+        order = sorted(titles, key=lambda m: titles[m][0])
+        centres = [(titles[m][0] + titles[m][2]) / 2 for m in order]
+        walls = {}
+        for i, m in enumerate(order):
+            left = (centres[i - 1] + centres[i]) / 2 if i else centres[i] - (centres[1] - centres[0]) / 2
+            right = (centres[i] + centres[i + 1]) / 2 if i + 1 < len(order) else \
+                centres[i] + (centres[i] - centres[i - 1]) / 2
+            walls[m] = (left, right)
+        return ElevationSheet(r["drawing_number"], walls, min(b[1] for b in titles.values()), titles)
+    return None
