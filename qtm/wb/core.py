@@ -19,10 +19,23 @@ from .sheets import MARK, THK, Sheets
 TOL_PCT, TOL_MM = 0.005, 5.0          # written-dimension check: 0.5% or 5 mm, whichever is larger
 LEVEL_WORDS = re.compile(r"\b(GROUND FLOOR|LEVEL \d+|ROOF TERRACE|ROOF|BASEMENT \d*|LOWER GROUND|PIT)\b")
 COLOURS = ["#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22", "#ff7f0e", "#7f7f7f", "#393b79", "#637939"]
-RULE_KEYS = {
-    "deduct_openings_over_m2": ("Deduct openings from concrete when larger than (m2)", "number"),
-    "formwork_deducts_openings": ("Formwork deducts openings (yes / no)", "yesno"),
-}
+from . import rules as R
+
+
+class RuleView(dict):
+    """The rules one element uses: {key: (value, status)}, most specific scope first.
+    Remembers which rules a quantity read, for the export (AT11.3) and the change list (AT6.5)."""
+    def __init__(self, *a, sources=None, **k):
+        super().__init__(*a, **k)
+        self.sources = sources or {}
+        self.used: set[str] = set()
+
+    def get(self, key, default=None):
+        self.used.add(key)
+        return super().get(key, default)
+
+    def src(self, key) -> str:
+        return self.sources.get(key, "")
 
 
 class Workbench:
@@ -42,6 +55,20 @@ class Workbench:
             for p in self.pdfs:
                 self.job.note_drawing(p["sha256"], p["path"])
             self.loading = ""
+            if not self.job.meta("levels_read"):
+                self.rules_loading = "reading the levels"
+                try:
+                    self.read_levels()
+                except Exception as e:
+                    self.notes.append(f"levels not read: {e}")
+                finally:
+                    self.rules_loading = ""
+            if not self.job.meta("rules_read"):
+                self.rules_loading = "reading the general notes"
+                try:
+                    self.read_rules_from_notes(progress=lambda t: setattr(self, "rules_loading", t))
+                finally:
+                    self.rules_loading = ""
         except Exception as e:
             self.loading = f"error: {type(e).__name__}: {e}"
 
@@ -66,28 +93,261 @@ class Workbench:
                            WHERE d.sha256 = ? AND s.page_index = ?""", (sha, page)).fetchone()
         return r["id"] if r else None
 
-    # ---------- rules (F11, project level for now) ----------
-    def rules(self) -> dict:
-        out = {}
+    # ---------- rules (F11) ----------
+    def _rule_rows(self) -> list[dict]:
+        out = []
         for r in self.job.rows("rules"):
-            if r["scope"] == "project":
-                out[r["key"]] = (json.loads(r["value_json"]), r["status"])
+            raw = json.loads(r["value_json"])
+            d = raw if isinstance(raw, dict) and "v" in raw else {"v": raw}
+            out.append({**r, "value": d["v"], "refs": d.get("refs", []), "options": d.get("options")})
+        return out
+
+    def rules(self) -> RuleView:
+        """Project-level rules."""
+        return self.rules_for(None)
+
+    def rules_for(self, el: dict | None, sheets: list[str] | None = None, groups: list[int] | None = None) -> RuleView:
+        """element > group > sheet > project: the most specific rule wins (AT11.9)."""
+        rank = {"project": 0, "sheet": 1, "group": 2, "element": 3}
+        best: dict[str, tuple] = {}
+        for r in self._rule_rows():
+            sc, k = r["scope"], r["scope_key"]
+            if sc == "sheet" and k not in (sheets or []):
+                continue
+            if sc == "group" and (not groups or int(k or -1) not in groups):
+                continue
+            if sc == "element" and (el is None or str(el["id"]) != k):
+                continue
+            if r["value"] is None:
+                if r["key"] not in best:
+                    best[r["key"]] = (-1, None, "Unresolved", r["source"] or "")
+                continue
+            if r["key"] not in best or rank[sc] > best[r["key"]][0]:
+                where = {"project": "project rule", "sheet": f"rule for {k} only", "group": "group rule",
+                         "element": "this element's own rule"}[sc]
+                shts = list(dict.fromkeys(f["sheet"] for f in r["refs"]))
+                short = f"read from {', '.join(shts)}" if shts else (r["source"] or "")
+                best[r["key"]] = (rank[sc], r["value"], r["status"], f"{where}, {short}, {r['status']}")
+        rv = RuleView({k: (v[1], v[2]) for k, v in best.items() if v[1] is not None},
+                      sources={k: v[3] for k, v in best.items()})
+        return rv
+
+    def rule_list(self) -> list[dict]:
+        """Every rule for the Rules tab: what is set, what was read from the notes, and what QTM still asks."""
+        rows = self._rule_rows()
+        keys = list(R.FIXED) + [f"kgm:{b}" for b in R.BARS]
+        lv = sorted([r for r in rows if r["key"].startswith("level:") and r["scope"] == "project"],
+                    key=lambda r: r["value"] if r["value"] is not None else -1)
+        for r in lv:
+            keys += [r["key"]] + ([f"slab:{r['key'][6:]}"] if r["key"] != "level:Lift Pit" else [])
+        keys += sorted({r["key"] for r in rows} - set(keys))
+        out = []
+        for k in keys:
+            g, label, kind, unit = R.rule_def(k)
+            mine = [r for r in rows if r["key"] == k]
+            if not mine:
+                out.append({"key": k, "group": g, "label": label, "kind": kind, "unit": unit, "scope": "project",
+                            "scope_key": "", "value": None, "status": "Unresolved", "source": "", "refs": [], "id": None,
+                            "options": None})
+            for r in mine:
+                out.append({"key": k, "group": g, "label": label, "kind": kind, "unit": unit, "scope": r["scope"],
+                            "scope_key": r["scope_key"], "value": r["value"],
+                            "status": "Unresolved" if r["value"] is None else r["status"], "source": r["source"],
+                            "refs": r["refs"], "id": r["id"], "options": r["options"]})
+        return out
+
+    def _snapshot(self) -> dict:
+        return {e["id"]: (e["name"], {p: e["totals"][p] for p in e["totals"]}, e["status"]) for e in self.elements()}
+
+    def _changed(self, before: dict) -> list[str]:
+        after = self._snapshot()
+        out = []
+        for i, (n, t, s) in after.items():
+            if i in before and (before[i][1] != t or before[i][2] != s):
+                parts = []
+                for p in ("Pour", "Form", "Reo"):
+                    for u in set(before[i][1].get(p, {})) | set(t.get(p, {})):
+                        a, b = before[i][1].get(p, {}).get(u, 0), t.get(p, {}).get(u, 0)
+                        if abs(a - b) > 1e-9:
+                            parts.append(f"{p} {a:.4f} -> {b:.4f} {u}")
+                if before[i][2] != s:
+                    parts.append(f"{before[i][2]} -> {s}")
+                out.append(f"{n}: " + ", ".join(parts))
         return out
 
     def set_rule(self, key: str, value, scope: str = "project", scope_key: str = "") -> dict:
-        if key not in RULE_KEYS:
-            raise ValueError(f"unknown rule {key}")
-        if RULE_KEYS[key][1] == "number":
-            value = float(value)
-        elif RULE_KEYS[key][1] == "yesno":
-            value = str(value).strip().lower() in ("yes", "y", "true", "1")
-        old = [r for r in self.job.rows("rules") if r["key"] == key and r["scope"] == scope and r["scope_key"] == scope_key]
-        with self.job.change(f"rule {RULE_KEYS[key][0]} = {value}") as c:
+        R.rule_def(key)
+        if scope not in ("project", "sheet", "group", "element"):
+            raise ValueError("scope must be project, sheet, group or element")
+        value = R.parse_value(key, value) if value not in (None, "") else None
+        if value is None:
+            raise ValueError("enter a value (or delete the rule)")
+        before = self._snapshot()
+        old = [r for r in self._rule_rows() if r["key"] == key and r["scope"] == scope and r["scope_key"] == str(scope_key)]
+        refs = old[0]["refs"] if old else []
+        where = "" if scope == "project" else f" for {scope} {scope_key}"
+        with self.job.change(f"rule {R.rule_def(key)[1]}{where} = {value}") as c:
             for r in old:
                 c.delete("rules", r["id"])
-            c.insert("rules", scope=scope, scope_key=scope_key, key=key, value_json=json.dumps(value),
-                     status="Verified", source=f"set by {OPERATOR}", at=now())
-        return {"ok": True}
+            c.insert("rules", scope=scope, scope_key=str(scope_key), key=key,
+                     value_json=json.dumps({"v": value, "refs": refs}), status="Verified",
+                     source=(old[0]["source"] + f"; confirmed by {OPERATOR}") if old and old[0]["value"] == value
+                     else f"set by {OPERATOR}", at=now())
+        return {"ok": True, "changed": self._changed(before)}
+
+    def confirm_rule(self, rid: int) -> dict:
+        r = next(x for x in self._rule_rows() if x["id"] == rid)
+        if r["value"] is None:
+            raise ValueError("the notes disagree on this rule: choose a value first")
+        before = self._snapshot()
+        with self.job.change(f"confirm rule {R.rule_def(r['key'])[1]} = {r['value']}") as c:
+            c.update("rules", rid, status="Verified", source=(r["source"] or "") + f"; confirmed by {OPERATOR}")
+        return {"ok": True, "changed": self._changed(before)}
+
+    def confirm_rules(self, ids: list[int]) -> dict:
+        before = self._snapshot()
+        rows = {x["id"]: x for x in self._rule_rows()}
+        with self.job.change(f"confirm {len(ids)} rules") as c:
+            for i in ids:
+                r = rows.get(int(i))
+                if r and r["value"] is not None and r["status"] != "Verified":
+                    c.update("rules", r["id"], status="Verified", source=(r["source"] or "") + f"; confirmed by {OPERATOR}")
+        return {"ok": True, "changed": self._changed(before)}
+
+    def delete_rule(self, rid: int) -> dict:
+        r = next(x for x in self._rule_rows() if x["id"] == rid)
+        before = self._snapshot()
+        with self.job.change(f"delete rule {R.rule_def(r['key'])[1]} ({r['scope']} {r['scope_key']})".strip()) as c:
+            c.delete("rules", rid)
+        return {"ok": True, "changed": self._changed(before)}
+
+    def read_rules_from_notes(self, progress=None) -> dict:
+        """F11: pre-fill the rule form from the general notes and the detail sheets. Pre-filled rules are
+        Provisional with their source; notes that disagree leave the rule Unresolved with both values (AT11.8).
+        Rules Zahoor already has are never overwritten."""
+        sheets = [s for s in self.sheets.list(self.shas()) if s.get("role", "structural") != "architectural"]
+        pick = [s for s in sheets if re.search(r"NOTES|DETAIL|SCHEDULE", (s["title"] or "").upper())]
+        found = []
+        for i, s in enumerate(pick):
+            if progress:
+                progress(f"reading the notes on {s['number']} ({i + 1} of {len(pick)})")
+            try:
+                ix = self.sheets.index(s["id"])
+            except Exception:
+                continue
+            for p in R.proposals_from(ix.words):
+                p.update(sid=s["id"], sheet=s["number"], rev=s["revision"])
+                found.append(p)
+        merged = R.merge(found)
+        have = {r["key"] for r in self._rule_rows() if r["scope"] == "project"}
+        added = 0
+        with self.job.change(f"read {len(merged)} rules from the notes on {len(pick)} sheets") as c:
+            for k, e in merged.items():
+                if k in have:
+                    continue
+                refs = [{"sid": f["sid"], "sheet": f["sheet"], "rev": f["rev"], "bbox": f["bbox"], "note": f["note"],
+                         "value": v} for v, fs in e["values"].items() for f in fs]
+                if e["agreed"]:
+                    src = "; ".join(f"{f['sheet']} rev {f['rev']}: {f['note']}" for f in next(iter(e["values"].values())))
+                    c.insert("rules", scope="project", scope_key="", key=k, value_json=json.dumps({"v": e["value"], "refs": refs}),
+                             status="Provisional", source=f"read from {src}", at=now())
+                else:
+                    opts = {str(v): ", ".join(f"{f['sheet']} ({f['note']})" for f in fs) for v, fs in e["values"].items()}
+                    c.insert("rules", scope="project", scope_key="", key=k,
+                             value_json=json.dumps({"v": None, "refs": refs, "options": opts}), status="Unresolved",
+                             source="the notes disagree: " + "; ".join(f"{v} on {w}" for v, w in opts.items()), at=now())
+                added += 1
+            for b, kg in R.AS4671_KGM.items():
+                if f"kgm:{b}" not in have:
+                    c.insert("rules", scope="project", scope_key="", key=f"kgm:{b}", value_json=json.dumps({"v": kg}),
+                             status="Provisional", source="AS/NZS 4671 nominal mass", at=now())
+        self.job.set_meta("rules_read", now())
+        return {"ok": True, "sheets": [s["number"] for s in pick], "added": added}
+
+    # ---------- levels and heights (F12) ----------
+    def read_levels(self, progress=None) -> dict:
+        """Build the level table from the sections, elevations and setout plans (Provisional, with sources)."""
+        import pymupdf
+        from .levels import scan
+        paths = {Path(p["path"]).name: p["path"] for p in self.pdfs}
+        rows = [{**s, "path": paths.get(s["set"])} for s in self.sheets.list(self.shas()) if paths.get(s["set"])]
+        docs: dict = {}
+        if progress:
+            progress("reading the levels from the sections and elevations")
+        res = scan(rows, lambda p: docs.setdefault(p, pymupdf.open(p)))
+        have = {r["key"] for r in self._rule_rows() if r["scope"] == "project"}
+        added = 0
+        with self.job.change(f"read the level table ({len(res['rows'])} levels)") as c:
+            for r in res["rows"]:
+                k = f"level:{r['name']}"
+                if k in have:
+                    continue
+                refs = [{"sid": x["sid"], "sheet": x["sheet"], "rev": x["rev"], "note": x["text"], "value": r["rl"]} for x in r["sources"]]
+                if r["rl"] is not None:
+                    c.insert("rules", scope="project", scope_key="", key=k, value_json=json.dumps({"v": r["rl"], "refs": refs}),
+                             status="Provisional", at=now(),
+                             source="read from " + ", ".join(f"{x['sheet']} ('{x['text']}')" for x in r["sources"][:4])
+                             + (f" and {len(r['sources']) - 4} more" if len(r["sources"]) > 4 else ""))
+                else:
+                    c.insert("rules", scope="project", scope_key="", key=k,
+                             value_json=json.dumps({"v": None, "refs": refs, "options": {v: ", ".join(w) for v, w in r["options"].items()}}),
+                             status="Unresolved", at=now(),
+                             source="the sheets disagree: " + "; ".join(f"{v} on {', '.join(w)}" for v, w in r["options"].items()))
+                added += 1
+        self.job.set_meta("levels_read", now())
+        return {"ok": True, "levels": [(r["name"], r["rl"]) for r in res["rows"]], "added": added}
+
+    def level_table(self, rules=None) -> list[dict]:
+        rules = rules if rules is not None else self.rules()
+        rows = []
+        for k, (v, st) in rules.items():
+            if k.startswith("level:"):
+                name = k[6:]
+                slab = rules.get(f"slab:{name}")
+                rows.append({"name": name, "rl": v, "status": st, "slab_mm": slab[0] if slab else None,
+                             "slab_status": slab[1] if slab else "Unresolved", "source": rules.src(k)})
+        rows.sort(key=lambda r: r["rl"])
+        return rows
+
+    def _height_from_levels(self, el: dict, rules) -> dict | None:
+        """F12: a wall's or column's height from the level table, with its working, or what is missing."""
+        if el["type"] not in ("wall", "column") or not el.get("level"):
+            return None
+        if (el["fields"].get("height_m") or {}).get("value") not in (None, ""):
+            return None
+        table = [r for r in self.level_table(rules) if r["name"] != "Lift Pit"]
+        lv = (el["level"] or "").strip().lower()
+        lv = {"gf": "ground floor", "ground": "ground floor", "l1": "level 1", "l2": "level 2", "l3": "level 3",
+              "l4": "level 4", "l5": "level 5"}.get(lv, lv)
+        i = next((j for j, r in enumerate(table) if r["name"].lower() == lv), None)
+        if lv in ("lift pit", "pit"):
+            pit = next((r for r in self.level_table(rules) if r["name"] == "Lift Pit"), None)
+            if pit and table:
+                return self._height(pit, table[0], rules)
+        if i is None:
+            return None
+        if i + 1 >= len(table):
+            return {"issue": f"no level above {table[i]['name']} in the level table"}
+        return self._height(table[i], table[i + 1], rules)
+
+    def _height(self, here: dict, above: dict, rules) -> dict:
+        conv, cst = rules.get("height_convention") or (None, "Unresolved")
+        if conv is None:
+            return {"issue": "set the wall and column height convention in Rules (floor to floor less slab above, or floor to floor)"}
+        less = "less" in str(conv).lower() or "soffit" in str(conv).lower()
+        f2f = above["rl"] - here["rl"]
+        if less:
+            if above["slab_mm"] is None:
+                return {"issue": f"enter the slab thickness at {above['name']} in Rules > Levels"}
+            h = f2f - above["slab_mm"] / 1000
+            txt = (f"level table: {above['name']} {above['rl']:.3f} - {here['name']} {here['rl']:.3f} "
+                   f"- slab {above['slab_mm'] / 1000:.3f} = {h:.3f} m")
+            st = weakest(above["status"], here["status"], above["slab_status"], cst)
+        else:
+            h = f2f
+            txt = f"level table: {above['name']} {above['rl']:.3f} - {here['name']} {here['rl']:.3f} = {h:.3f} m (floor to floor)"
+            st = weakest(above["status"], here["status"], cst)
+        return {"value": round(h, 4), "status": st, "source": txt}
 
     # ---------- elements ----------
     def _measure(self, sid: int, kind: str, points: list, holes: list, role: str, how: str,
@@ -287,6 +547,41 @@ class Workbench:
             c.update("elements", eid, **vals)
         return {"ok": True}
 
+    def add_bars(self, eid: int, b: dict) -> dict:
+        """A bar set on an element (F6 Reo): bar size, spacing and run or a count, length or 'height', laps, cogs."""
+        el = self.job.row("elements", eid)
+        fields = json.loads(el["fields_json"])
+        bar = str(b.get("bar") or "").upper().strip()
+        if not re.match(r"^N\d{2}$", bar):
+            raise ValueError("bar size like N16")
+        keep = {k: b[k] for k in ("label", "spacing_mm", "run_m", "count", "length_m", "length", "laps", "cogs", "slab_mm")
+                if b.get(k) not in (None, "")}
+        keep.update(bar=bar, status=b.get("status") or "Verified", source=b.get("source") or f"typed by {OPERATOR}")
+        sets = (fields.get("bars") or {}).get("value") or []
+        sets.append(keep)
+        fields["bars"] = {"value": sets, "status": "Verified", "source": f"bar sets typed by {OPERATOR}"}
+        vals = {"fields_json": json.dumps(fields), "updated_at": now()}
+        if el["confirmed_at"]:
+            vals.update(confirmed_at=None, confirmed_by=None)
+        what = keep.get("label") or (f"{bar} @ {keep.get('spacing_mm')}" if keep.get("spacing_mm") else f"{keep.get('count')} {bar}")
+        with self.job.change(f"{el['name']}: add bars {what}") as c:
+            c.update("elements", eid, **vals)
+        return {"ok": True}
+
+    def delete_bars(self, eid: int, index: int) -> dict:
+        el = self.job.row("elements", eid)
+        fields = json.loads(el["fields_json"])
+        sets = (fields.get("bars") or {}).get("value") or []
+        gone = sets.pop(int(index))
+        if sets:
+            fields["bars"]["value"] = sets
+        else:
+            fields.pop("bars", None)
+        with self.job.change(f"{el['name']}: remove bars {gone.get('label') or gone['bar']}") as c:
+            c.update("elements", eid, fields_json=json.dumps(fields), updated_at=now(),
+                     **({"confirmed_at": None, "confirmed_by": None} if el["confirmed_at"] else {}))
+        return {"ok": True}
+
     def accept_field(self, eid: int, key: str) -> dict:
         el = self.job.row("elements", eid)
         fields = json.loads(el["fields_json"])
@@ -424,14 +719,85 @@ class Workbench:
         return {"ok": True}
 
     # ---------- groups (F3a) ----------
-    def add_group(self, name: str) -> dict:
+    def add_group(self, name: str, kind: str = "custom") -> dict:
         name = name.strip()
         if not name:
             raise ValueError("a group needs a name")
+        if kind not in ("custom", "pour"):
+            raise ValueError("a group is custom or a pour")
         n = len(self.job.rows("groups"))
-        with self.job.change(f"new group {name}") as c:
-            gid = c.insert("groups", name=name, kind="custom", colour=COLOURS[n % len(COLOURS)])
+        with self.job.change(f"new {'pour' if kind == 'pour' else 'group'} {name}") as c:
+            gid = c.insert("groups", name=name, kind=kind, colour=COLOURS[n % len(COLOURS)])
         return {"ok": True, "id": gid}
+
+    def set_group_kind(self, gid: int, kind: str) -> dict:
+        g = self.job.row("groups", gid)
+        if g["kind"] == "package":
+            raise ValueError("Form, Reo and Pour are always there")
+        if kind == "pour":
+            self._check_pour_grades(gid, [])
+        with self.job.change(f"{g['name']} is {'a pour' if kind == 'pour' else 'a plain group'}") as c:
+            c.update("groups", gid, kind=kind)
+        return {"ok": True}
+
+    def _grade(self, eid: int):
+        f = json.loads(self.job.row("elements", eid)["fields_json"]).get("grade") or {}
+        return f.get("value") or None
+
+    def _check_pour_grades(self, gid: int, adding: list[int]):
+        """AT6.8: a pour is one concrete order, so one grade."""
+        ids = {eg["element_id"] for eg in self.job.rows("element_groups", "deleted = 0 AND group_id = ?", (gid,))} | set(adding)
+        grades = {self._grade(e) for e in ids if not self.job.row("elements", e)["deleted"]} - {None}
+        if len(grades) > 1:
+            raise ValueError(f"a pour has one grade; this would mix {', '.join(sorted(map(str, grades)))}")
+
+    def split_pour(self, eid: int, mid: int, points: list[dict]) -> dict:
+        """AT6.7: a pour break drawn across a slab: the slab becomes two pours whose areas add up to the whole."""
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import split
+        el = self.job.row("elements", eid)
+        m = self.job.row("measurements", mid)
+        if m["kind"] != "area" or m["element_id"] != eid:
+            raise ValueError("draw the pour break across the element's plan area")
+        poly = Polygon([(p["x"], p["y"]) for p in json.loads(m["points_json"])],
+                       [[(p["x"], p["y"]) for p in h] for h in json.loads(m["holes_json"])])
+        pts = [(p["x"], p["y"]) for p in points]
+        if len(pts) < 2:
+            raise ValueError("a pour break needs two points")
+        # carry the ends past the outline so a break drawn to the edge cuts right through
+        (ax, ay), (bx, by) = pts[0], pts[1]
+        (cx, cy), (dx, dy) = pts[-2], pts[-1]
+        big = max(poly.bounds[2] - poly.bounds[0], poly.bounds[3] - poly.bounds[1])
+        n0, n1 = math.hypot(bx - ax, by - ay) or 1, math.hypot(dx - cx, dy - cy) or 1
+        line = LineString([(ax - (bx - ax) / n0 * big, ay - (by - ay) / n0 * big), *pts,
+                           (dx + (dx - cx) / n1 * big, dy + (dy - cy) / n1 * big)])
+        others = self.job.rows("measurements", "deleted = 0 AND element_id = ? AND id != ?", (eid, mid))
+        if others:
+            raise ValueError(f"{el['name']} has {len(others)} other measurement(s); draw the pour break before adding them")
+        parts = [g for g in split(poly, line).geoms if g.area > 1e-6]
+        if len(parts) != 2:
+            raise ValueError(f"the break must cross the outline once from edge to edge (it makes {len(parts)} parts)")
+        parts.sort(key=lambda g: (g.centroid.x, g.centroid.y))
+        sid = self._sid(m["file_sha256"], m["page_index"])
+        groups = [eg["group_id"] for eg in self.job.rows("element_groups", "deleted = 0 AND element_id = ?", (eid,))]
+        n_groups = len(self.job.rows("groups"))
+        ids = []
+        with self.job.change(f"pour break across {el['name']} on {m['sheet']}") as c:
+            for i, g in enumerate(parts, 1):
+                name = f"{el['name']} pour {i}"
+                nid = c.insert("elements", name=name, type=el["type"], subtype=el["subtype"], level=el["level"], zone=el["zone"],
+                               fields_json=el["fields_json"], created_at=now(), updated_at=now())
+                ids.append(nid)
+                outer = [{"x": x, "y": y} for x, y in list(g.exterior.coords)[:-1]]
+                holes = [[{"x": x, "y": y} for x, y in list(h.coords)[:-1]] for h in g.interiors]
+                self._add_measurement(c, nid, {"kind": "area", "sheet_id": sid, "role": "plan", "how": "split at a pour break",
+                                               "points": outer, "holes": holes})
+                for gid in groups:
+                    c.insert("element_groups", element_id=nid, group_id=gid)
+                pg = c.insert("groups", name=name, kind="pour", colour=COLOURS[(n_groups + i) % len(COLOURS)])
+                c.insert("element_groups", element_id=nid, group_id=pg)
+            c.delete("elements", eid)
+        return {"ok": True, "ids": ids, "areas_pt2": [g.area for g in parts], "whole_pt2": poly.area}
 
     def rename_group(self, gid: int, name: str) -> dict:
         g = self.job.row("groups", gid)
@@ -451,6 +817,8 @@ class Workbench:
 
     def group_elements(self, gid: int, eids: list[int], add: bool = True, move_from: int | None = None) -> dict:
         g = self.job.row("groups", gid)
+        if add and g["kind"] == "pour":
+            self._check_pour_grades(gid, list(eids))
         have = {eg["element_id"]: eg["id"] for eg in self.job.rows("element_groups", "deleted = 0 AND group_id = ?", (gid,))}
         names = [self.job.row("elements", e)["name"] for e in eids]
         verb = "move" if move_from else ("add" if add else "remove")
@@ -549,10 +917,18 @@ class Workbench:
         return None
 
     def element_info(self, el: dict, rules: dict | None = None) -> dict:
-        rules = self.rules() if rules is None else rules
         el = dict(el)
         el["fields"] = json.loads(el["fields_json"])
         ms = self._live_measurements(el["id"])
+        groups = [eg["group_id"] for eg in self.job.rows("element_groups", "deleted = 0 AND element_id = ?", (el["id"],))]
+        rules = self.rules_for(el, sorted({m["sheet"] for m in ms if m.get("sheet")}), groups)
+        hl = self._height_from_levels(el, rules)
+        height_issue = None
+        if hl and "issue" in hl:
+            height_issue = hl["issue"]
+        elif hl:
+            el["fields"]["height_m"] = {"value": hl["value"], "status": "Verified" if hl["status"] == "Verified" else "Provisional",
+                                        "source": hl["source"], "from_levels": True}
         abut = getattr(self, "_abut", None)
         if abut is None:
             abut = self._wall_junctions()
@@ -562,6 +938,9 @@ class Workbench:
         need, prov = [], []
         for f in self.library.fields_for(el["type"], el["subtype"]):
             v = el["fields"].get(f["key"])
+            if f["key"] == "height_m" and height_issue and (not v or v.get("value") in (None, "")):
+                need.append(height_issue)
+                continue
             if f["required"] and (not v or v.get("value") in (None, "")):
                 if el["type"] == "column" and f["key"] in ("width_mm", "depth_mm") and el["fields"].get("diameter_mm"):
                     continue
@@ -571,7 +950,10 @@ class Workbench:
                     continue
                 need.append(f"enter its {f['label'].lower()}")
             elif v and v.get("status") != "Verified":
-                prov.append(f"accept its {f['label'].lower()} {v['value']} ({v.get('source', '')})")
+                if v.get("from_levels"):
+                    prov.append(f"confirm the level table and the height rule (Rules > Levels): {v.get('source', '')}")
+                else:
+                    prov.append(f"accept its {f['label'].lower()} {v['value']} ({v.get('source', '')})")
         if not ms and el["type"] not in ("pile", "column", "opening"):
             need.append("measure it on a drawing")
         blocking = list(dict.fromkeys(need + [i for i in calc.issues
@@ -583,7 +965,6 @@ class Workbench:
         if status == "Verified" and not confirmed:
             status = "Provisional"
         todo = blocking + prov + list(dict.fromkeys(m_issues)) + ([] if confirmed or blocking else [f"confirm {el['name']}"])
-        groups = [eg["group_id"] for eg in self.job.rows("element_groups", "deleted = 0 AND element_id = ?", (el["id"],))]
         totals = {p: {u: round(calc.total(p, u), 6) for u in ("m3", "m2", "kg") if any(l["package"] == p and l["unit"] == u for l in calc.lines)}
                   for p in ("Pour", "Form", "Reo")}
         sums = {}
@@ -595,15 +976,20 @@ class Workbench:
         return {**{k: el[k] for k in ("id", "name", "type", "subtype", "level", "zone", "confirmed_by", "confirmed_at", "created_at", "updated_at")},
                 "fields": el["fields"], "measurements": [{k: v for k, v in m.items() if not k.endswith("_json")} for m in ms],
                 "lines": calc.lines, "totals": totals, "sums": sums, "status": status, "todo": todo,
-                "blocking": blocking, "groups": groups, "confirmed": confirmed}
+                "blocking": blocking, "groups": groups, "confirmed": confirmed,
+                "rules_used": {k: {"value": rules[k][0] if k in rules else None, "status": rules[k][1] if k in rules else "Unresolved",
+                                   "source": rules.src(k)} for k in sorted(rules.used)},
+                "bars": calc.bars}
 
     def elements(self) -> list[dict]:
-        rules = self.rules()
         self._abut = self._wall_junctions()
+        rows = self._rule_rows()
+        self._rule_rows = lambda: rows                  # one read of the rules for the whole list
         try:
-            return [self.element_info(e, rules) for e in self.job.rows("elements")]
+            return [self.element_info(e) for e in self.job.rows("elements")]
         finally:
             self._abut = None
+            del self._rule_rows
 
     def _wall_junctions(self) -> dict:
         """For each wall plan outline: how much of its perimeter (m) is a junction with another wall on the
@@ -639,9 +1025,17 @@ class Workbench:
             ids = {eg["element_id"] for eg in self.job.rows("element_groups", "deleted = 0 AND group_id = ?", (g["id"],))}
             g["elements"] = sorted(ids)
             g["totals"] = _totals([e for e in els if e["id"] in ids], g["name"] if g["kind"] == "package" else None)
+            if g["kind"] == "pour":
+                grades = sorted({str((e["fields"].get("grade") or {}).get("value")) for e in els
+                                 if e["id"] in ids and (e["fields"].get("grade") or {}).get("value")})
+                levels = sorted({e["level"] or "" for e in els if e["id"] in ids})
+                g["grade"] = grades[0] if len(grades) == 1 else None
+                g["levels"] = levels
+                g["problem"] = (f"two grades in one pour: {', '.join(grades)}" if len(grades) > 1 else
+                                "no grade yet" if not grades and ids else None)
         return {"loading": self.loading, "notes": self.notes, "types": self.library.types(), "groups": groups,
                 "elements": els, "totals": _totals(els), "undo": self.job.can(),
-                "rules": {k: {"label": RULE_KEYS[k][0], "kind": RULE_KEYS[k][1], "value": self.rules().get(k, (None,))[0]} for k in RULE_KEYS},
+                "rules": self.rule_list(), "rules_loading": getattr(self, "rules_loading", ""),
                 "questions": sum(1 for e in els if e["status"] != "Verified"),
                 "metrics": self.metrics()}
 

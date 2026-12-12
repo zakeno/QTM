@@ -285,3 +285,141 @@ def test_at5_6_similar_shapes_leave_out_tag_bubbles(wb):
     r = wb.sheets.trace(sid, 604, 884)            # inside a tag hexagon
     s = wb.sheets.similar_shapes(sid, r["rings"])
     assert s["left_out"].get("labels (tag circles and hexagons)", 0) >= 1
+
+
+# ---------------- F11 rules and F6 reo ----------------
+def _bare(tmp_path):
+    from qtm.wb.core import Workbench
+    w = Workbench(tmp_path / "work", tmp_path / "reg.sqlite", [], None)
+    w.start()
+    return w
+
+
+def test_at6_4_bar_count_and_mass_shown_as_a_sum(tmp_path):
+    w = _bare(tmp_path)
+    eid = w.create_element({"name": "W1", "type": "wall", "fields": {"height_m": "3"}})["id"]
+    w.set_rule("kgm:N16", 1.58)
+    w.add_bars(eid, {"bar": "N16", "spacing_mm": 200, "run_m": 2.0, "length_m": 3.0, "label": "vertical EF"})
+    e = next(x for x in w.elements() if x["id"] == eid)
+    reo = [l for l in e["lines"] if l["package"] == "Reo"]
+    assert len(reo) == 1 and reo[0]["qty"] == pytest.approx(52.14, abs=0.005)
+    assert reo[0]["sum"] == "N16 @ 200 along 2.000 m = 11 bars x 3.000 m x 1.58 kg/m = 52.14 kg"
+    assert e["bars"][0]["count"] == 11
+
+
+def test_at11_1_and_at11_4_no_lap_or_termination_rule_means_no_reo(tmp_path):
+    w = _bare(tmp_path)
+    eid = w.create_element({"name": "C1", "type": "column", "fields": {"height_m": "3"}})["id"]
+    w.set_rule("kgm:N20", 2.47)
+    w.add_bars(eid, {"bar": "N20", "count": 8, "length": "height", "laps": 1, "cogs": 1, "slab_mm": 200})
+    e = next(x for x in w.elements() if x["id"] == eid)
+    assert not [l for l in e["lines"] if l["package"] == "Reo"]
+    assert any("lap of N20 in columns" in t for t in e["blocking"]) and e["status"] == "Unresolved"
+    w.set_rule("lap:columns:N20", 800)
+    e = next(x for x in w.elements() if x["id"] == eid)
+    assert any("termination rule" in t for t in e["blocking"])
+    r = w.set_rule("termination", "MAX(300, 30*db - (slab - 100))")
+    assert any(c.startswith("C1:") for c in r["changed"])          # AT6.5 / AT11.3: the change is listed
+    e = next(x for x in w.elements() if x["id"] == eid)
+    reo = [l for l in e["lines"] if l["package"] == "Reo"][0]
+    # 8 x (3.000 + 0.800 + 0.500) x 2.47
+    assert reo["qty"] == pytest.approx(8 * 4.3 * 2.47, abs=0.01)
+    assert e["rules_used"]["lap:columns:N20"]["value"] == 800
+
+
+def test_at11_9_and_at11_10_sheet_rule_wins_then_falls_back(tmp_path):
+    w = _bare(tmp_path)
+    w.set_rule("lap:columns:N20", 800)
+    w.set_rule("lap:columns:N20", 900, "sheet", "S3.02")
+    el = {"id": 1}
+    assert w.rules_for(el, ["S3.02"])["lap:columns:N20"][0] == 900
+    assert w.rules_for(el, ["S3.03"])["lap:columns:N20"][0] == 800
+    assert "S3.02" in w.rules_for(el, ["S3.02"]).src("lap:columns:N20")
+    rid = next(r["id"] for r in w.rule_list() if r["scope"] == "sheet")
+    w.delete_rule(rid)
+    assert w.rules_for(el, ["S3.02"])["lap:columns:N20"][0] == 800
+    assert "delete rule" in w.job.history(1)[0]["action"]
+
+
+def test_rule_formulas_are_checked():
+    from qtm.wb.rules import evaluate
+    assert evaluate("MAX(300, 30*db - (slab - 100))", db=20, slab=200) == 500
+    with pytest.raises(ValueError):
+        evaluate("__import__('os')", db=1)
+
+
+@pytest.mark.sample
+@needs_sample
+def test_at11_5_to_11_7_rules_read_from_the_notes(wb):
+    r = wb.read_rules_from_notes()
+    assert "S0.01" in r["sheets"] and "S3.12" in r["sheets"]
+    rules = {(x["key"], x["scope"]): x for x in wb.rule_list()}
+    for bar, v in (("N16", 650), ("N20", 800), ("N24", 1000)):
+        x = rules[(f"lap:columns:{bar}", "project")]
+        assert x["value"] == v and x["status"] == "Provisional" and "S0.01" in x["source"]
+    assert rules[("cover:internal columns", "project")]["value"] == 30
+    assert rules[("cover:external columns", "project")]["value"] == 40
+    assert rules[("starter_length", "project")]["value"] is None          # not on the drawings: QTM asks
+
+
+@pytest.mark.sample
+@needs_sample
+def test_at6_7_pour_break_splits_a_slab_into_two_pours_that_add_up(wb):
+    sid = _sid(wb, "S6.03")
+    r = wb.sheets.trace(sid, 560, 600, "0.0,0.0,1.0|0.96|[] 0")
+    g = r["rings"][0]
+    eid = wb.create_element({"name": "Slab L2", "type": "slab", "level": "Level 2", "fields": {"thickness_mm": "200", "grade": "32 MPa"},
+                             "measurement": {"kind": "area", "sheet_id": sid, "role": "plan", "how": "traced",
+                                             "points": [{"x": x, "y": y} for x, y in g["outer"]],
+                                             "holes": [[{"x": x, "y": y} for x, y in h] for h in g["holes"]]}})["id"]
+    whole = next(e for e in wb.elements() if e["id"] == eid)["totals"]["Pour"]["m3"]
+    mid = next(e for e in wb.elements() if e["id"] == eid)["measurements"][0]["id"]
+    out = wb.split_pour(eid, mid, [{"x": 800, "y": 400}, {"x": 800, "y": 1200}])
+    parts = [e for e in wb.elements() if e["id"] in out["ids"]]
+    assert len(parts) == 2 and eid not in {e["id"] for e in wb.elements()}
+    assert sum(e["totals"]["Pour"]["m3"] for e in parts) == pytest.approx(whole, abs=1e-6)
+    pours = [g for g in wb.state()["groups"] if g["kind"] == "pour" and g["name"].startswith("Slab L2 pour")]
+    assert len(pours) == 2 and all(g["grade"] == "32 MPa" for g in pours)
+    # AT6.8: a 40 MPa element can't join a 32 MPa pour
+    other = wb.create_element({"name": "Band", "type": "slab", "fields": {"grade": "40 MPa"}})["id"]
+    with pytest.raises(ValueError, match="one grade"):
+        wb.group_elements(pours[0]["id"], [other])
+    wb.job.undo()          # the element
+    for _ in range(2):
+        wb.job.undo()      # the split and the slab
+
+
+def test_at12_2_and_at12_4_heights_come_from_the_level_table(tmp_path):
+    w = _bare(tmp_path)
+    for k, v in (("level:Ground Floor", 45.155), ("level:Level 1", 48.355), ("level:Level 2", 51.355), ("slab:Level 1", 200)):
+        w.set_rule(k, v)
+    eid = w.create_element({"name": "C2", "type": "column", "level": "Ground Floor",
+                            "fields": {"width_mm": "400", "depth_mm": "400", "grade": "50 MPa"}})["id"]
+    e = next(x for x in w.elements() if x["id"] == eid)
+    assert any("height convention" in t for t in e["blocking"])
+    w.set_rule("height_convention", "floor to floor less slab above")
+    e = next(x for x in w.elements() if x["id"] == eid)
+    assert e["fields"]["height_m"]["value"] == pytest.approx(3.0)
+    assert "Level 1 48.355 - Ground Floor 45.155 - slab 0.200 = 3.000 m" in e["fields"]["height_m"]["source"]
+    assert e["totals"]["Pour"]["m3"] == pytest.approx(0.48)
+    r = w.set_rule("level:Level 1", 48.455)                   # AT12.4: change one RL
+    assert any(c.startswith("C2:") for c in r["changed"])
+    e = next(x for x in w.elements() if x["id"] == eid)
+    assert e["fields"]["height_m"]["value"] == pytest.approx(3.1)
+
+
+@pytest.mark.sample
+@needs_sample
+def test_at12_1_level_table_read_from_the_sections(tmp_path):
+    from qtm.wb.core import Workbench
+    archi = SAMPLE_DIR / "Archi.pdf"
+    if not archi.exists():
+        pytest.skip("Archi.pdf not in the sample folder")
+    w = Workbench(tmp_path / "work", tmp_path / "reg.sqlite", [{"path": str(archi), "role": "architectural"}], None)
+    w.start()
+    t = {r["name"]: r for r in w.level_table()}
+    assert t["Ground Floor"]["rl"] == 45.155 and t["Level 1"]["rl"] == 48.355 and t["Roof"]["rl"] == 66.355
+    assert t["Lift Pit"]["rl"] == 43.911
+    for i in range(2, 6):
+        assert t[f"Level {i}"]["rl"] == pytest.approx(48.355 + 3 * (i - 1))
+    assert all(r["status"] == "Provisional" for r in t.values()) and "A0301" in t["Level 1"]["source"]

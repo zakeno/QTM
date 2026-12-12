@@ -55,7 +55,7 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
 
     # ---------- Detail: one row per quantity line ----------
     head = ["Element", "Type", "Sub-type", "Level", "Zone", "Package", "Item", "Unit", "Quantity", "Status",
-            "Working", "Sheets and revisions", "Drawing files", "How measured", "Confirmed by", "Confirmed at", "Grade"]
+            "Working", "Sheets and revisions", "Drawing files", "How measured", "Confirmed by", "Confirmed at", "Grade", "Rules used (value, status, source)"]
     detail.append(head)
     for c in detail[1]:
         c.fill, c.font = NAVY, WHITE_B
@@ -64,12 +64,14 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
         files = sorted({(m["file_sha256"] or "")[:12] for m in e["measurements"] if m["file_sha256"]})
         how = sorted({f"{m['kind']} ({m['how']})" for m in e["measurements"]})
         grade = (e["fields"].get("grade") or {}).get("value") or ""
+        ru = "; ".join(f"{k} = {v['value']} ({v['status']}{', ' + v['source'] if v['source'] else ''})"
+                       for k, v in (e.get("rules_used") or {}).items() if v["value"] is not None)
         for l in e["lines"]:
             detail.append([e["name"], e["type"], e["subtype"] or "", e["level"] or "", e["zone"] or "", l["package"],
                            l["what"], l["unit"], l["qty"], e["status"], l["sum"], "; ".join(srcs), "; ".join(files),
-                           "; ".join(how), e["confirmed_by"] or "", e["confirmed_at"] or "", grade])
+                           "; ".join(how), e["confirmed_by"] or "", e["confirmed_at"] or "", grade, ru])
     n_detail = detail.max_row
-    for col, w in zip("ABCDEFGHIJKLMNOPQ", (16, 12, 14, 14, 10, 9, 26, 6, 12, 12, 60, 30, 16, 22, 12, 18, 8)):
+    for col, w in zip("ABCDEFGHIJKLMNOPQR", (16, 12, 14, 14, 10, 9, 26, 6, 12, 12, 60, 30, 16, 22, 12, 18, 8, 80)):
         detail.column_dimensions[col].width = w
     detail.freeze_panes = "A2"
     rng = lambda col: f"Detail!${col}$2:${col}${max(n_detail, 2)}"
@@ -156,14 +158,16 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
         row[0].alignment = Alignment(wrap_text=True, vertical="top")
 
     # ---------- Reo Detail (bar by bar) ----------
-    reo.append(["Level", "Element", "Item", "Bar", "Length (m)", "kg/m", "Weight (kg)", "Status", "Working"])
+    reo.append(["Level", "Element", "Item", "Bar", "No. of bars", "Length (m)", "kg/m", "Weight (kg)", "Status", "Working"])
     for c in reo[1]:
         c.fill, c.font = NAVY, WHITE_B
     for e in els:
         for b in e.get("bars", []):
-            reo.append([e["level"] or "", e["name"], b["item"], b["bar"], b["length_m"], b["kg_m"], None, e["status"], b.get("sum", "")])
-            reo.cell(row=reo.max_row, column=7, value=f"=E{reo.max_row}*F{reo.max_row}")
-    for col, w in zip("ABCDEFGHI", (11, 12, 58, 7, 12, 9, 12, 12, 50)):
+            reo.append([e["level"] or "", e["name"], b["label"], b["bar"], b["count"], b["length_m"], b["kg_per_m"], None,
+                        b["status"], b.get("how", "")])
+            n = reo.max_row
+            reo.cell(row=n, column=8, value=f"=E{n}*F{n}*G{n}").number_format = "#,##0.00"
+    for col, w in zip("ABCDEFGHIJ", (11, 12, 40, 7, 11, 11, 8, 12, 12, 50)):
         reo.column_dimensions[col].width = w
     reo.freeze_panes = "A2"
 
@@ -187,6 +191,21 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
         for col, w in zip("ABCDEFG", (18, 14, 14, 12, 14, 14, 12)):
             ws.column_dimensions[col].width = w
 
+    # ---------- Pours: as the concrete will be ordered ----------
+    pours = [g for g in state["groups"] if g["kind"] == "pour"]
+    if pours:
+        po = wb.create_sheet("Pours")
+        used.add("pours")
+        po.append(["Pour", "Grade", "Level", "Elements", "Verified (m3)", "Provisional (m3)", "Unresolved (m3)", "Problem"])
+        for c in po[1]:
+            c.fill, c.font = NAVY, WHITE_B
+        for g in pours:
+            t = g["totals"].get("Pour", {})
+            po.append([g["name"], g.get("grade") or "", ", ".join(g.get("levels") or []), len(g["elements"]),
+                       t.get("Verified", 0), t.get("Provisional", 0), t.get("Unresolved", 0), g.get("problem") or ""])
+        for col, w in zip("ABCDEFGH", (24, 10, 14, 10, 14, 15, 15, 40)):
+            po.column_dimensions[col].width = w
+
     # ---------- Questions (exception register) and Rules ----------
     q = wb.create_sheet("Questions")
     q.append(["Element", "Status", "What QTM needs from you"])
@@ -197,12 +216,15 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
             q.append([e["name"], e["status"], t])
     q.column_dimensions["A"].width, q.column_dimensions["B"].width, q.column_dimensions["C"].width = 18, 12, 100
     ru = wb.create_sheet("Rules")
-    ru.append(["Rule", "Value"])
+    ru.append(["Group", "Rule", "Applies to", "Value", "Status", "Where it came from"])
     for c in ru[1]:
         c.fill, c.font = NAVY, WHITE_B
-    for k, v in state["rules"].items():
-        ru.append([v["label"], "not set" if v["value"] is None else (("yes" if v["value"] else "no") if v["kind"] == "yesno" else v["value"])])
-    ru.column_dimensions["A"].width, ru.column_dimensions["B"].width = 60, 14
+    for v in state["rules"]:
+        val = "not set" if v["value"] is None else (("yes" if v["value"] else "no") if v["kind"] == "yesno" else v["value"])
+        ru.append([v["group"], v["label"], "whole job" if v["scope"] == "project" else f"{v['scope']} {v['scope_key']}",
+                   val, v["status"], v["source"] or ("QTM asks: not on the drawings" if v["value"] is None else "")])
+    for col, w in zip("ABCDEF", (12, 60, 16, 30, 12, 90)):
+        ru.column_dimensions[col].width = w
 
     wb.move_sheet("Reo Detail", offset=-0)
     path = Path(path)

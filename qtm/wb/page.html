@@ -56,6 +56,8 @@ h3{margin:10px 10px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.
 .muted{color:#6b7484;font-size:12px}
 .src{font-size:11px;color:#6b7484}
 .qline{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;background:#f4f6f9;padding:3px 6px;border-radius:4px;margin:2px 0}
+.rrow{border-top:1px solid #eef0f3;padding:6px 0}
+button.link{border:none;background:none;color:#1f6feb;padding:0 4px;font-size:11.5px;cursor:pointer;text-decoration:underline}
 table{border-collapse:collapse;width:100%}
 td,th{padding:4px 5px;border-bottom:1px solid #eef0f3;text-align:left;font-size:12px}
 th{color:#5a6475;font-weight:600;position:sticky;top:0;background:#fff}
@@ -313,6 +315,7 @@ function drawOverlay(){
     h+=`<path d="${d}" fill="${r.closed?"#ff9800":"none"}" fill-opacity=".2" fill-rule="evenodd" stroke="#e65100" stroke-width="2.5"/>`;
     r.points.forEach((q,i)=>{ const [x,y]=P(q.x,q.y); h+=`<rect data-handle="${i}" x="${x-6}" y="${y-6}" width="12" height="12" fill="#fff" stroke="#e65100" stroke-width="2.5" style="cursor:move;pointer-events:all"/>`; });
   }
+  if (S.flashBox){ const [x0,y0]=P(S.flashBox[0],S.flashBox[1]),[x1,y1]=P(S.flashBox[2],S.flashBox[3]); h+=`<rect x="${x0}" y="${y0}" width="${x1-x0}" height="${y1-y0}" fill="#ffeb3b" fill-opacity=".25" stroke="#f57f17" stroke-width="3"/>`; }
   if (S.snapPt && S.tool!=="select"){ const [x,y]=P(S.snapPt.x,S.snapPt.y); h+= S.snapPt.kind==="corner" ? `<rect x="${x-5}" y="${y-5}" width="10" height="10" fill="none" stroke="#00c853" stroke-width="2"/>` : S.snapPt.kind==="middle" ? `<path d="M${x-6},${y+5}L${x},${y-6}L${x+6},${y+5}Z" fill="none" stroke="#00c853" stroke-width="2"/>` : `<path d="M${x-5},${y-5}L${x+5},${y+5}M${x+5},${y-5}L${x-5},${y+5}" stroke="#00c853" stroke-width="2"/>`; }
   ov.innerHTML=h;
 }
@@ -428,7 +431,7 @@ window.addEventListener("keydown", e=>{
   if (S.pts.length && /^[0-9.]$/.test(e.key)){ S.typed+=e.key; setHint(); return; }
   if (S.pts.length && e.key==="Backspace" && S.typed){ S.typed=S.typed.slice(0,-1); setHint(); return; }
   if (e.key==="Enter"){ if (S.typed && S.pts.length) placeTyped(); else if (S.pts.length) finishShape(); return; }
-  if (e.key==="Escape"){ S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; S.pts=[]; S.typed=""; S.arcVia=null; S.sel=null; S.similar=null; S.boxRes=null; S.pending=null; drawOverlay(); renderPanel(); setHint(); return; }
+  if (e.key==="Escape"){ S.pourBreak=null; S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; S.pts=[]; S.typed=""; S.arcVia=null; S.sel=null; S.similar=null; S.boxRes=null; S.pending=null; drawOverlay(); renderPanel(); setHint(); return; }
   if (e.key==="Backspace" && S.pts.length){ S.pts.pop(); drawOverlay(); return; }
   const k={v:"select",l:"line",p:"polyline",a:"area",h:"hole",c:"count",k:"scale",t:"trace"}[e.key.toLowerCase()];
   if (k && !e.metaKey && !e.ctrlKey){ setTool(k); return; }
@@ -470,6 +473,10 @@ function setHint(){
 }
 function finishShape(){
   const pts=S.pts.slice(); S.cursor=null; S.typed="";
+  if (S.pourBreak){ const pb=S.pourBreak; S.pourBreak=null; S.pts=[];
+    if (pts.length<2){ toast("A pour break needs at least two points."); return; }
+    api("/api/pour/split",{id:pb.eid, mid:pb.mid, points:pts}).then(async r=>{ await refresh(); toast(`Split into ${r.ids.length} pours. Their volumes add up to the whole.`, true); S.tab="list"; renderTabs(); renderPanel(); }).catch(()=>{});
+    setTool("select"); return; }
   if (S.tool==="scale"){ if(pts.length<2) return; S.pending={kind:"scale", pts}; S.pts=[]; S.tab="element"; renderTabs(); renderPanel(); drawOverlay(); return; }
   if (S.tool==="hole"){ if(pts.length<3) return; S.holes.push(pts); S.pts=[]; S.pending={kind:"shape", tool:"area", pts:S.lastArea, holes:S.holes.slice()}; renderPanel(); drawOverlay(); return; }
   const need = S.tool==="area"?3:2; if (pts.length<need){ toast(`A ${S.tool} needs at least ${need} points.`); return; }
@@ -588,9 +595,18 @@ function elementView(e){
       ${m.issues.map(i=>`<div class="todo">${esc(i)}</div>`).join("")}
       ${m.conflict?`<div class="row"><button onclick="conflict(${m.id},'written')">Use the written figure</button><button onclick="conflict(${m.id},'measured')">Keep measured</button></div>`:""}
       <div class="row">${m.sheet_id?`<button onclick="showMeasurement(${e.id},${m.id})">Show on drawing</button>`:""}${m.sheet_id&&m.kind!=="count"?(S.reshape?.mid===m.id?`<button class="primary" onclick="saveReshape()">Save the new shape</button><button onclick="S.reshape=null;renderPanel();drawOverlay()">Cancel</button>`:`<button onclick="startReshape(${e.id},${m.id})">Reshape</button>`):""}<button class="danger" onclick="delMeasurement(${m.id})">Remove</button></div></div>`).join("")}
+    ${ms.some(m=>m.kind==="area"&&m.role==="plan")?`<div class="row"><button onclick="startPourBreak(${e.id},${ms.find(m=>m.kind==="area"&&m.role==="plan").id})">Draw a pour break</button></div>`:""}
     <div class="row" style="margin-top:8px"><button onclick="typedOpening(${e.id})">+ Opening W × H</button><button onclick="typedLength(${e.id})">+ Typed length</button></div>
     <div class="muted">To add a drawn measurement, draw it with Line, Polyline, Area or Count while this element is open, on any sheet.</div>
   </div>
+  <div class="box"><b>Reinforcement</b> ${(e.fields.bars?.value||[]).length?"":'<span class="muted">no bars yet</span>'}
+    ${(e.fields.bars?.value||[]).map((b,i)=>{ const w=e.bars.find(x=>x.label===(b.label||`${b.bar} set ${i+1}`)); return `<div class="qline">${esc(b.label||b.bar)}: ${w?esc(e.lines.find(l=>l.package==="Reo"&&l.what===w.label)?.sum||""):'<span style="color:#c62828">waiting for a rule (see below)</span>'} <button style="font-size:11px;padding:0 5px" onclick="delBars(${e.id},${i})">✕</button></div>`; }).join("")}
+    <div class="row" style="flex-wrap:wrap;gap:4px"><select id="bbar">${["N10","N12","N16","N20","N24","N28","N32","N36"].map(b=>`<option ${b==="N16"?"selected":""}>${b}</option>`).join("")}</select>
+      <input id="bsp" placeholder="@ mm" style="width:52px"><input id="brun" placeholder="along m" style="width:62px"><span class="muted">or</span><input id="bn" placeholder="no." style="width:40px">
+      <input id="blen" placeholder="length m" style="width:66px"><label class="muted"><input type="checkbox" id="bh"> = height</label>
+      <input id="blaps" placeholder="laps" style="width:40px"><input id="bcogs" placeholder="cogs" style="width:40px"><input id="bslab" placeholder="slab mm" style="width:58px">
+      <input id="blabel" placeholder="label, e.g. vertical EF" style="width:140px"><button onclick="addBars(${e.id})">+ Add bars</button></div>
+    <div class="src">Count = run ÷ spacing + 1. Laps and cogs come from the Rules tab.</div></div>
   <div class="box"><b>Quantities</b>
     ${["Pour","Form","Reo"].map(p=>e.sums[p]?`<div style="margin-top:6px"><b>${p}</b>: <span class="qline">${esc(e.sums[p])}</span></div>`:"").join("")}
     ${e.lines.map(l=>`<div class="qline">${esc(l.package)} · ${esc(l.what)}: ${esc(l.sum)}</div>`).join("")||'<div class="muted">No quantities yet.</div>'}
@@ -625,10 +641,37 @@ function panelQuestions(){
      ${e.measurements.filter(m=>m.conflict).map(m=>`<div class="row"><button onclick="S.elementId=${e.id};conflict(${m.id},'written')">Use written ${fmt(m.written_mm,0)} mm</button><button onclick="S.elementId=${e.id};conflict(${m.id},'measured')">Keep measured ${fmt(m.check.measured,0)} mm</button></div>`).join("")}</div>`).join("");
 }
 function panelRules(){
-  return `<h3>Project rules</h3><div class="muted">Rules are asked per job, never assumed. QTM uses them in every quantity, and the export lists them.</div>`+
-   Object.entries(S.state.rules).map(([k,r])=>`<div class="box"><div>${esc(r.label)}</div><div class="row">${r.kind==="yesno"?`<select id="rule_${k}"><option value="">not set</option><option ${r.value===true?"selected":""}>yes</option><option ${r.value===false?"selected":""}>no</option></select>`:`<input id="rule_${k}" value="${r.value??""}" placeholder="not set">`}<button onclick="setRule('${k}')">Save</button></div></div>`).join("")+
-   `<div class="muted">The full rule set (laps, cover, cogs, starters, ties, heights, read from the general notes) comes with the measure-it-for-me stage.</div>`;
+  const rs=S.state.rules; const groups=[...new Set(rs.map(r=>r.group))];
+  const prov=rs.filter(r=>r.status==="Provisional"&&r.id);
+  const open=S.ruleOpen||(S.ruleOpen=new Set(["Levels","Laps","Cover","Ends","Starters","Heights","Deductions"]));
+  const ask=rs.filter(r=>r.value==null);
+  const val=r=>r.value==null?"":(r.kind==="yesno"?(r.value?"yes":"no"):r.value);
+  const row=r=>{ const id=`rv_${r.key.replace(/[^a-z0-9]/gi,"_")}_${r.scope}_${(r.scope_key||"").replace(/[^a-z0-9]/gi,"_")}`;
+    return `<div class="rrow"><div><b>${esc(r.label)}</b>${r.scope!=="project"?` <span class="chip on">${esc(r.scope)} ${esc(r.scope_key)}</span>`:""} <span class="st ${r.status}">${r.status}</span></div>
+     ${r.options?`<div class="todo u">The notes disagree. Choose: ${Object.entries(r.options).map(([v,w])=>`<button onclick="setRule('${r.key}','${esc(v)}','${r.scope}','${esc(r.scope_key)}')">${esc(v)}</button> <span class="src">(${esc(w)})</span>`).join(" ")}</div>`:""}
+     <div class="row"><input id="${id}" value="${esc(val(r))}" placeholder="${r.value==null?"not on the drawings: please enter":""}" style="flex:1">
+       <button onclick="setRule('${r.key}', document.getElementById('${id}').value,'${r.scope}','${esc(r.scope_key)}')">Save</button>
+       ${r.id&&r.status==="Provisional"?`<button onclick="confirmRule(${r.id})">Confirm</button>`:""}
+       ${r.id&&r.scope!=="project"?`<button class="danger" onclick="deleteRule(${r.id})">Delete</button>`:""}
+       ${r.scope==="project"?`<button title="A different value for one sheet only" onclick="sheetRule('${r.key}')">+ sheet</button>`:""}</div>
+     ${r.source?`<div class="src">${esc(r.source)}</div>`:""}
+     ${(r.refs||[]).slice(0,3).map(f=>`<button class="link" onclick="showRef(${f.sid},${JSON.stringify(f.bbox)})">show ${esc(f.sheet)}</button>`).join(" ")}</div>`; };
+  return `<h3>Project rules</h3>
+   <div class="muted">Read from the general notes and detail sheets where they are written; Provisional until you confirm. QTM never guesses a rule that is not on the drawings: it asks.${S.state.rules_loading?` <b>${esc(S.state.rules_loading)}…</b>`:""}</div>
+   <div class="row">${prov.length?`<button class="primary" onclick="confirmAll()">Confirm all ${prov.length} read from the notes</button>`:""}<button onclick="rereadRules()">Read the notes again</button></div>
+   ${S.ruleChanged?`<div class="box"><b>What changed</b>${S.ruleChanged.length?S.ruleChanged.map(c=>`<div class="qline">${esc(c)}</div>`).join(""):'<div class="muted">No quantity changed.</div>'}</div>`:""}
+   ${ask.length?`<div class="box"><b>QTM asks</b> (${ask.length}): ${ask.slice(0,12).map(r=>esc(r.label.split(" (")[0].split(",")[0])).join(" · ")}${ask.length>12?" …":""}</div>`:""}`+
+   groups.map(g=>{ const these=rs.filter(r=>r.group===g); const set=these.filter(r=>r.value!=null).length;
+     return `<div class="box"><div style="cursor:pointer" onclick="toggleRuleGroup('${g}')"><b>${open.has(g)?"▾":"▸"} ${esc(g)}</b> <span class="muted">${set} of ${these.length} set</span></div>${open.has(g)?these.map(row).join(""):""}</div>`; }).join("");
 }
+function toggleRuleGroup(g){ S.ruleOpen.has(g)?S.ruleOpen.delete(g):S.ruleOpen.add(g); renderPanel(); }
+async function setRule(k,v,scope,sk){ if(v===""||v==null) return; const r=await api("/api/rule",{key:k,value:v,scope:scope||"project",scope_key:sk||""}); S.ruleChanged=r.changed; toast(`Rule saved. ${r.changed.length} element${r.changed.length===1?"":"s"} changed.`, true); refresh(); }
+async function confirmRule(id){ const r=await api("/api/rule/confirm",{id}); S.ruleChanged=r.changed; refresh(); }
+async function confirmAll(){ const ids=S.state.rules.filter(r=>r.status==="Provisional"&&r.id).map(r=>r.id); const r=await api("/api/rule/confirm_all",{ids}); S.ruleChanged=r.changed; toast(`Confirmed ${ids.length} rules.`, true); refresh(); }
+async function deleteRule(id){ const r=await api("/api/rule/delete",{id}); S.ruleChanged=r.changed; toast("Rule deleted; elements fall back to the project rule.", true); refresh(); }
+async function sheetRule(k){ const sh=prompt("Which sheet only (e.g. S3.02)?", S.sheet?.number||""); if(!sh) return; const v=prompt(`Value for ${sh} only:`); if(v==null||v==="") return; setRule(k,v,"sheet",sh.trim().toUpperCase()); }
+async function rereadRules(){ const r=await api("/api/rules/read",{}); toast(`Read the notes on ${r.sheets.join(", ")}: ${r.added} new rule${r.added===1?"":"s"}.`, true); refresh(); }
+function showRef(sid,b){ openSheet(sid,b); S.flashBox=b; drawOverlay(); setTimeout(()=>{S.flashBox=null; drawOverlay();},4000); }
 async function panelHistory(){
   const j=await api("/api/history"); const m=S.state.metrics;
   $("#panel").innerHTML = `<div class="box">${m.elements} elements made · ${m.actions} actions · about ${m.minutes_working} min of work${m.seconds_per_element?` · ${m.seconds_per_element} s per element`:""}</div>
@@ -781,7 +824,15 @@ async function newSubField(type,sub){ const l=prompt(`New field for every “${s
 async function typedOpening(id){ const w=prompt("Opening width (m):","1.2"); if(!w) return; const h=prompt("Opening height (m):","2.2"); if(!h) return; const n=prompt("How many:","1")||"1"; const l=prompt("Label (e.g. door D1):","door")||"";
   await api("/api/measure/add",{id, measurement:{kind:"typed",role:"opening",w_m:w,h_m:h,number:n,label:l}}); refresh(); }
 async function typedLength(id){ const w=prompt("Length (m):"); if(!w) return; await api("/api/measure/add",{id, measurement:{kind:"typed",role:"length",w_m:w,label:"typed"}}); refresh(); }
-async function setRule(k){ const v=$("#rule_"+k).value; if(v==="") return; await api("/api/rule",{key:k,value:v}); toast("Rule saved; every quantity using it was worked out again.", true); refresh(); }
+function startPourBreak(eid, mid){
+  const e=S.state.elements.find(x=>x.id===eid), m=e.measurements.find(x=>x.id===mid);
+  if (m.sheet_id!==S.sid) showMeasurement(eid, mid);
+  setTool("line"); S.tool="polyline"; document.querySelectorAll("#tools [data-tool]").forEach(b=>b.classList.toggle("on", b.dataset.tool==="polyline"));
+  S.pourBreak={eid, mid}; toast("Click along the pour break from one edge of the slab to the other; double-click or Enter to finish.", true);
+}
+async function addBars(id){ const v=x=>$(x).value.trim(); const d={id, bar:v("#bbar"), spacing_mm:v("#bsp"), run_m:v("#brun"), count:v("#bn"), length_m:v("#blen"), length:$("#bh").checked?"height":"", laps:v("#blaps"), cogs:v("#bcogs"), slab_mm:v("#bslab"), label:v("#blabel")};
+  await api("/api/bars/add", d); refresh(); }
+async function delBars(id,i){ await api("/api/bars/delete",{id,index:i}); refresh(); }
 async function boxToGroup(){ const gid=+$("#boxgroup").value; await api("/api/group/elements",{id:gid, elements:S.boxRes.elements.map(e=>e.id), add:true}); toast("Added", true); S.boxRes=null; refresh(); }
 function selectElement(id){ S.elementId=id; _lastEl=id; S.sel=null; S.boxRes=null; S.pending=null; S.tab="element"; renderTabs(); renderPanel(); drawOverlay(); }
 function goElement(id){
@@ -796,9 +847,11 @@ function flash(mid){ S.flash=mid; drawOverlay(); setTimeout(()=>{S.flash=null; d
 // ---------------- groups (left) ----------------
 function renderGroups(){
   const T=g=>{ const t=g.totals; return Object.entries(t).filter(([p,v])=>v.all).map(([p,v])=>`${fmt(v.all,p==="Reo"?1:2)} ${v.unit==="kg"?"kg":v.unit==="m3"?"m³":"m²"}`).join(" · ")||"–"; };
-  $("#groups").innerHTML = S.state.groups.map(g=>`<div class="grp"><span class="sw" style="background:${g.colour}"></span><span class="gn" onclick="groupMenu(${g.id})" title="Click to rename or delete">${esc(g.name)} <span class="muted">(${g.elements.length})</span><div class="gt">${T(g)}</div></span>
+  $("#groups").innerHTML = S.state.groups.map(g=>`<div class="grp"><span class="sw" style="background:${g.colour}"></span><span class="gn" onclick="groupMenu(${g.id})" title="Click to rename or delete">${esc(g.name)} <span class="muted">(${g.elements.length})</span><div class="gt">${T(g)}</div>${g.kind==="pour"?`<div class="gt" style="${g.problem?"color:#c62828;font-weight:600":""}">pour · ${esc(g.problem||g.grade)}${g.levels?.length?` · ${esc(g.levels.join(", "))}`:""}</div>`:""}</span>
+    ${g.kind!=="package"?`<button style="padding:1px 5px;font-size:10.5px" class="${g.kind==="pour"?"on":""}" title="A pour is one concrete order: one grade" onclick="togglePour(${g.id},'${g.kind}')">pour</button>`:""}
     <button style="padding:1px 6px" class="${S.filterGroup===g.id?"on":""}" title="Show only this group" onclick="filterGroup(${g.id})">👁</button></div>`).join("");
 }
+async function togglePour(id,kind){ await api("/api/group/kind",{id, kind: kind==="pour"?"custom":"pour"}); refresh(); }
 function filterGroup(id){ S.filterGroup = S.filterGroup===id?null:id; renderGroups(); drawOverlay(); }
 async function groupMenu(id){
   const g=S.state.groups.find(x=>x.id===id);

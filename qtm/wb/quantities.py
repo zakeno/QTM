@@ -27,6 +27,7 @@ class Calc:
     def __init__(self):
         self.lines: list[dict] = []       # {"package", "what", "unit", "qty", "sum", "status"}
         self.issues: list[str] = []
+        self.bars: list[dict] = []        # bar sets worked out, for the Reo Detail tab
 
     def add(self, package, what, unit, qty, sum_text, status):
         self.lines.append({"package": package, "what": what, "unit": unit, "qty": round(qty, 6),
@@ -180,12 +181,98 @@ def element_quantities(el: dict, ms: list[dict], rules: dict) -> Calc:
                   weakest(dis, ls, ns))
     elif t == "opening":
         pass
+    _reo(c, el, rules)
     return c
+
+
+def _rule(rules, key):
+    v = rules.get(key)
+    return (v[0], v[1]) if v else (None, "Unresolved")
+
+
+def _src(rules, key) -> str:
+    s = getattr(rules, "src", lambda k: "")(key)
+    return f" ({s})" if s else ""
+
+
+def _reo(c: Calc, el, rules):
+    """Bar sets typed or read for the element. count = run / spacing + 1 (rounded down, plus one);
+    length = bar length + laps + cogs by the project rules; mass = count x length x kg/m."""
+    from .rules import TYPE_LAP_GROUP, evaluate
+    sets = ((el.get("fields") or {}).get("bars") or {}).get("value") or []
+    if not sets:
+        return
+    h, _ = field(el, "height_m")
+    for i, b in enumerate(sets):
+        bar = str(b.get("bar") or "").upper().strip()
+        label = b.get("label") or f"{bar} set {i + 1}"
+        st = b.get("status") or "Verified"
+        kgm, kst = _rule(rules, f"kgm:{bar}")
+        if kgm is None:
+            c.issues.append(f"set the kg/m of {bar} in Rules before QTM works out the reo")
+            continue
+        # count
+        if b.get("count"):
+            n = int(float(b["count"]))
+            n_txt = f"{n} bars"
+        else:
+            run, sp = num(b.get("run_m")), num(b.get("spacing_mm"))
+            if not run or not sp:
+                c.issues.append(f"{label}: give the number of bars, or the run and the spacing")
+                continue
+            n = int(math.floor(run * 1000 / sp + 1e-9)) + 1
+            n_txt = f"{bar} @ {sp:g} along {run:.3f} m = {n} bars"
+        # length
+        if b.get("length") == "height":
+            if h is None:
+                c.issues.append(f"{label}: enter the element's height for the bar length")
+                continue
+            L, L_txt = float(h), f"{float(h):.3f} m (element height)"
+        else:
+            L = num(b.get("length_m"))
+            if L is None:
+                c.issues.append(f"{label}: enter the bar length")
+                continue
+            L_txt = f"{L:.3f} m"
+        extra, extra_txt, ests = 0.0, [], []
+        laps = int(float(b.get("laps") or 0))
+        if laps:
+            grp = TYPE_LAP_GROUP.get(el["type"], "columns")
+            key = f"lap:{grp}:{bar}"
+            lap, lst = _rule(rules, key)
+            if lap is None:
+                c.issues.append(f"set the lap of {bar} in {grp} in Rules (QTM does not guess laps)")
+                continue
+            extra += laps * lap / 1000
+            extra_txt.append(f"{laps} lap{'s' if laps > 1 else ''} x {lap / 1000:.3f} m{_src(rules, key)}")
+            ests.append(lst)
+        cogs = int(float(b.get("cogs") or 0))
+        if cogs:
+            rule, rst = _rule(rules, "termination")
+            if rule is None:
+                c.issues.append("set the cog / termination rule in Rules (QTM does not guess it)")
+                continue
+            try:
+                cog = evaluate(str(rule), db=float(bar[1:]), slab=num(b.get("slab_mm")))
+            except ValueError as e:
+                c.issues.append(f"{label}: {e} for the cog")
+                continue
+            extra += cogs * cog / 1000
+            extra_txt.append(f"{cogs} cog{'s' if cogs > 1 else ''} x {cog / 1000:.3f} m by {rule}")
+            ests.append(rst)
+        length = L + extra
+        mass = n * length * kgm
+        len_txt = f"({L_txt} + {' + '.join(extra_txt)})" if extra_txt else L_txt
+        status = weakest(st, kst, *ests)
+        c.add("Reo", label, "kg", mass, f"{n_txt} x {len_txt} x {kgm:g} kg/m = {mass:.2f} kg", status)
+        c.bars.append({"label": label, "bar": bar, "count": n, "length_m": round(length, 4), "kg_per_m": kgm,
+                       "kg": round(mass, 4), "how": n_txt, "status": status,
+                       "spacing_mm": num(b.get("spacing_mm")), "run_m": num(b.get("run_m"))})
 
 
 def _openings(c: Calc, el, openings, th, rules):
     """Deduct openings from a wall by the project's rule."""
-    thr, thr_s = rules.get("deduct_openings_over_m2", (None, "Unresolved"))
+    thr, thr_s = _rule(rules, "deduct_openings_over_m2")
     if thr is None:
         c.issues.append("set the opening deduction rule (Rules)")
         return
@@ -200,7 +287,7 @@ def _openings(c: Calc, el, openings, th, rules):
         if th is not None:
             c.add("Pour", f"less opening {m['label'] or ''}".strip(), "m3", -n * a * th,
                   f"- {n:g} x {m['dims']} x {th:.3f} m = -{n * a * th:.4f} m3", weakest(m["status"], thr_s))
-        fw, fws = rules.get("formwork_deducts_openings", (None, "Unresolved"))
+        fw, fws = _rule(rules, "formwork_deducts_openings")
         if fw in (True, "yes", "Yes", 1):
             c.add("Form", f"less opening {m['label'] or ''}".strip(), "m2", -2 * n * a,
                   f"- 2 faces x {n:g} x {a:.3f} m2 = -{2 * n * a:.4f} m2", weakest(m["status"], fws))
