@@ -5,5 +5,7 @@
 BASE="/Users/khan/Quantity_Takeoff"
 cd "$BASE/QTM_Live/code" || exit 1
 mkdir -p "$BASE/QTM_Live/workbench"
+# a workbench left running from before would keep serving the old version: stop it first
+OLD=$(lsof -ti tcp:8766 2>/dev/null); if [ -n "$OLD" ]; then echo "Stopping the workbench that was already running."; kill $OLD; sleep 2; fi
 echo "Starting the QTM workbench. Keep this window open while you work."
 .venv/bin/qtm --db "$BASE/QTM_Live/work/qtm.sqlite" workbench --drawings "$BASE/input" --work "$BASE/QTM_Live/workbench"

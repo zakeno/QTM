@@ -56,6 +56,7 @@ h3{margin:10px 10px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.
 .muted{color:#6b7484;font-size:12px}
 .src{font-size:11px;color:#6b7484}
 .qline{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;background:#f4f6f9;padding:3px 6px;border-radius:4px;margin:2px 0}
+.m4m{display:inline-flex;align-items:center;gap:4px;background:#e8f5e9;border:1px solid #81c784;border-radius:6px;padding:2px 6px;font-size:12px;font-weight:600;color:#1b5e20}
 .rrow{border-top:1px solid #eef0f3;padding:6px 0}
 button.link{border:none;background:none;color:#1f6feb;padding:0 4px;font-size:11.5px;cursor:pointer;text-decoration:underline}
 table{border-collapse:collapse;width:100%}
@@ -74,7 +75,7 @@ tr.sub td{background:#f3f5f9;font-weight:600}
 </head>
 <body>
 <div id="top">
-  <b>QTM workbench</b>
+  <b>QTM workbench</b> <span style="font-size:11px;opacity:.7">milestone 2</span>
   <button id="undo" title="Undo (Cmd+Z)">↶ Undo</button>
   <button id="redo" title="Redo (Shift+Cmd+Z)">↷ Redo</button>
   <button id="export" title="Write the Excel file">Export to Excel</button>
@@ -100,8 +101,10 @@ tr.sub td{background:#f3f5f9;font-weight:600}
       <button data-tool="hole" title="Cut-out (H): draw a hole in the area you just drew">Cut-out</button>
       <button data-tool="count" title="Count (C): one click per item">Count</button>
       <span class="sep"></span>
-      <button data-tool="trace" title="Measure it for me (T): hover inside a shape to see its outline, click to take it">Trace</button>
-      <select id="tracekey" title="Which lines the trace follows" style="max-width:150px"><option value="solid">all solid lines</option></select>
+      <span class="m4m">Measure it for me:
+      <button data-tool="trace" title="Hover inside a shape to see its outline, click to take it (key T)">✨ Trace a shape</button>
+      <select id="tracekey" title="Which lines the trace follows" style="max-width:130px"><option value="solid">all solid lines</option></select>
+      <button id="splitbtn" title="Click a lift or stair core's wall fill and QTM splits it into named walls">✨ Split core into walls</button></span>
       <span class="sep"></span>
       <button data-tool="scale" title="Check the sheet's scale against a written dimension (K)">Check scale</button>
       <span class="sep"></span>
@@ -382,6 +385,8 @@ window.addEventListener("mouseup", async e=>{
   if (hitEl && !d.alt){ selectElement(hitEl.id); return; }
   const r = await api("/api/pick",{sid:S.sid,x:p.x,y:p.y,tol:5/S.view.s,single:d.alt});
   S.boxRes=null; S.similar=null; S.sel = r ? {...r, at:[p.x,p.y]} : null; S.elementId=null; S.pending=null;
+  if (S.wantSplit){ S.wantSplit=false; if (S.sel?.what==="fill" && S.sel.rings.some(x=>x.holes.length)){ S.tab="element"; renderTabs(); await splitCore(); return; }
+    toast("That isn't a core fill (a fill that goes round a shaft). Press Split core into walls again and click the core's grey walls."); }
   S.tab="element"; renderTabs(); renderPanel(); drawOverlay();
 });
 const toSheetPx=(px,py)=>({x:(px-S.view.ox)/S.view.s, y:(py-S.view.oy)/S.view.s});
@@ -460,6 +465,7 @@ function setTool(t){
 document.querySelectorAll("#tools [data-tool]").forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
 function toggleSnap(){ S.snap=!S.snap; $("#snapbtn").classList.toggle("on",S.snap); if(!S.snap){S.snapPt=null; drawOverlay();} }
 $("#snapbtn").onclick=toggleSnap;
+$("#splitbtn").onclick=()=>{ setTool("select"); S.wantSplit=true; toast("Now click the grey wall fill of the core. QTM will split it into walls.", true); };
 function setHint(){
   const t={select:"Click a fill, line or text to select it (Alt+click: one piece only). Drag a box to select an area. Click an element you made to open it.",
     line:"Click two points. Type a length in mm and press Enter to place the second point.",
@@ -514,6 +520,10 @@ function panelElement(){
   if (S.boxRes) return boxView();
   if (S.sel) return selView();
   return `<div class="muted" style="padding:8px">Select something on the drawing, or draw with a tool. Elements you make appear in <b>List</b>.<br><br>
+    <div class="box" style="background:#e8f5e9;border-color:#81c784"><b>Measure it for me</b><br>
+    <b>✨ Trace a shape</b>: open a sheet, press the button, hover inside any outline (a slab, a pile cap, a column) and QTM shows it in green. Click to take it. Then <i>Find similar shapes</i> takes the others like it.<br>
+    <b>✨ Split core into walls</b>: press it, then click a core's grey wall fill. QTM names the walls from the tags and lets you choose who owns each corner.<br>
+    <b>Rules</b> tab: laps, covers and levels QTM read from the notes, to confirm.</div>
     <b>Keys</b>: <span class="kbd">V</span> select, <span class="kbd">L</span> line, <span class="kbd">P</span> polyline, <span class="kbd">A</span> area, <span class="kbd">H</span> cut-out, <span class="kbd">C</span> count, <span class="kbd">K</span> check scale, <span class="kbd">S</span> snap, <span class="kbd">F</span> fit, <span class="kbd">Space</span>+drag pan, scroll to zoom, <span class="kbd">⌘Z</span> undo.</div>`;
 }
 function newElementForm(sug, prefix){
