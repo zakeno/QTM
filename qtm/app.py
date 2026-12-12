@@ -65,6 +65,14 @@ def make_handler(session: Session):
                     return self._json(session.close_note(int(body["i"])))
                 if self.path == "/api/openings":
                     return self._json(session.set_openings(body["openings"]))
+                if self.path == "/api/snap":
+                    return self._json(session.snap(body["img"], float(body["x"]), float(body["y"]), float(body.get("r", 14))))
+                if self.path == "/api/scale":
+                    return self._json(session.scale_info(body["img"]))
+                if self.path == "/api/measure":
+                    return self._json(session.add_measurement(body))
+                if self.path == "/api/measure/delete":
+                    return self._json(session.delete_measurement(int(body["id"])))
             except Exception as e:           # report it on the page
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
             self._json({"error": "not found"}, 404)

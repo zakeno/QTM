@@ -98,6 +98,29 @@ def test_saved_correction_is_used_without_stopping(tmp_path):
     assert s._checkpoint("cores", None) is None
 
 
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_overlay_and_picture_line_up_on_rotated_sheets(rotation):
+    """What QTM measures (sheet coordinates, rotation applied) must be where the picture shows it."""
+    import pymupdf
+    from qtm.live import render
+    from qtm.pdf_source import extract_paths
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    page.draw_rect(pymupdf.Rect(400, 50, 500, 120), color=None, fill=(0, 0, 0))   # one black box, top right
+    page.set_rotation(rotation)
+    box = next(p for p in extract_paths(page) if p.fill_color)
+    x0, y0, x1, y1 = box.bbox
+    jpeg, w, h = render(page, (x0 - 20, y0 - 20, x1 + 20, y1 + 20), 2.0)
+    assert (w, h) == (round((x1 - x0 + 40) * 2), round((y1 - y0 + 40) * 2))
+    pix = pymupdf.Pixmap(jpeg)
+    assert pix.pixel(w // 2, h // 2)[0] < 60            # the box is in the middle of the crop
+    assert pix.pixel(5, 5)[0] > 200                     # and the margin around it is white
+    whole, W, H = render(page, (0, 0, page.rect.width, page.rect.height), 1.0)
+    full = pymupdf.Pixmap(whole)
+    assert (W, H) == (round(page.rect.width), round(page.rect.height))
+    assert full.pixel(int((x0 + x1) / 2), int((y0 + y1) / 2))[0] < 60
+
+
 def test_role_guess():
     assert guess_role(Path("Archi.pdf")) == "architectural"
     assert guess_role(Path("SH25553 Casula.pdf")) == "structural"

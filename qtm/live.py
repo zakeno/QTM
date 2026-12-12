@@ -61,8 +61,10 @@ class Images:
 
 def render(page: pymupdf.Page, rect_pt, zoom: float) -> tuple[bytes, int, int]:
     """A crop of a sheet. rect_pt is in sheet coordinates (rotation applied, as QTM measures)."""
-    r = (pymupdf.Rect(rect_pt) * page.derotation_matrix).normalize()
-    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom).prerotate(page.rotation), clip=r, alpha=False)
+    # get_pixmap already shows the page turned by its /Rotate, and its clip is in those
+    # same turned coordinates, which are the coordinates QTM measures in. (Turning it again
+    # put the overlays in the wrong place on rotated sheets, such as the Casula S6 plans.)
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=pymupdf.Rect(rect_pt), alpha=False)
     return pix.tobytes("jpeg", jpg_quality=75), pix.width, pix.height
 
 
@@ -92,6 +94,11 @@ class Session:
         self.spec_path = self.work_dir / "lift_core.generated.json"
         self.pending: list[dict] = []
         self._sheet_imgs: dict = {}
+        self._img_sheet: dict[str, tuple[str, float]] = {}   # image id -> (sheet, zoom)
+        self._snappers: dict = {}
+        self._trial_cal: dict[str, tuple[str, str]] = {}      # sheet -> (status, checks) from the last run
+        self._pdf_lock = threading.RLock()                   # PyMuPDF is not shared across threads
+        self.last_totals: dict | None = None
 
     # ---------- state for the page ----------
     def snapshot(self) -> dict:
@@ -99,7 +106,7 @@ class Session:
             return {"state": self.state, "step": self.step, "pause": self.pause, "error": self.error,
                     "steps": [{"id": s, "title": STEP_TITLES[s]} for s in STEPS],
                     "events": self.events, "pdfs": self.pdfs, "fixes": self.saved_fixes(),
-                    "notes": self.notes()}
+                    "notes": self.notes(), "measurements": self.measurements()}
 
     def _event(self, step: str, **data):
         with self._lock:
@@ -232,20 +239,24 @@ class Session:
         row, page = self._page(con, sheet)
         key = (sheet, row["document_id"], zoom)
         if key not in self._sheet_imgs:
-            jpeg, w, h = render(page, (0, 0, row["width_pt"], row["height_pt"]), zoom)
+            with self._pdf_lock:
+                jpeg, w, h = render(page, (0, 0, row["width_pt"], row["height_pt"]), zoom)
             self._sheet_imgs[key] = (self.images.add(jpeg), w, h)
+            self._img_sheet[self._sheet_imgs[key][0]] = (sheet, zoom)
         return row, page, (0.0, 0.0), self._sheet_imgs[key]
 
-    def _plan_view(self, con, fc, faces=None, extras=True, others=()) -> dict:
+    def _plan_view(self, con, fc, faces=None, extras=True, others=(), pieces=None) -> dict:
         row, page, rect, (img, w, h) = self._sheet_image(con, fc.sheet, ZOOM_PLAN)
         bx0, by0, bx1, by1 = fc.bounds_pt
         m = fc.measure
         ix0, iy0, ix1, iy1 = m.inner
         ox0, oy0, ox1, oy1 = m.outer
-        mid = {"top": ((ix0 + ix1) / 2, (oy0 + iy0) / 2), "bottom": ((ix0 + ix1) / 2, (iy1 + oy1) / 2),
-               "left": ((ox0 + ix0) / 2, (iy0 + iy1) / 2), "right": ((ix1 + ox1) / 2, (iy0 + iy1) / 2)}
+        # wall names sit just outside each wall, so the drawing's own tags stay readable
+        mid = {"top": ((ix0 + ix1) / 2, oy0 - 11), "bottom": ((ix0 + ix1) / 2, oy1 + 11),
+               "left": (ox0 - 21, (iy0 + iy1) / 2), "right": (ox1 + 21, (iy0 + iy1) / 2)}
         z = ZOOM_PLAN
-        view = {"img": img, "w": w, "h": h, "sheet": fc.sheet, "rev": row["revision"],
+        view = {"img": img, "w": w, "h": h, "zoom": z, "sheet": fc.sheet, "rev": row["revision"],
+                "shaft_mm": [round(v) for v in fc.inner_mm],
                 "focus": [(bx0 - 60) * z, (by0 - 60) * z, (bx1 - bx0 + 120) * z, (by1 - by0 + 120) * z],
                 "others": [{"id": cid, "outline": [_px(r, 0, 0, z) for r in (o.outline_pt or [])]} for cid, o in others],
                 "title": row["title"], "lift": fc.lift or "PIT", "mm_per_px": fc.mm_per_pt / ZOOM_PLAN,
@@ -257,8 +268,23 @@ class Session:
         if extras:
             view["extras"] = [{"x": (e.bbox[0] - rect[0]) * ZOOM_PLAN, "y": (e.bbox[1] - rect[1]) * ZOOM_PLAN,
                                "w": (e.bbox[2] - e.bbox[0]) * ZOOM_PLAN, "h": (e.bbox[3] - e.bbox[1]) * ZOOM_PLAN,
-                               "mm": round(e.length_pt * fc.mm_per_pt), "face": e.face} for e in m.extras]
+                               "mm": round(e.length_pt * fc.mm_per_pt), "face": e.face,
+                               **self._piece_of(e.face, fc.lift or "PIT", pieces)} for e in m.extras]
         return view
+
+    def _piece_of(self, face, lift, pieces) -> dict:
+        """Which tail or extension value a piece drawn past the core belongs to."""
+        if not pieces:
+            return {}
+        names = dict(next((e.get("faces", {}) for e in self.events if e["step"] == "faces"), {}))
+        names.update((self.saved_fixes().get("faces") or {}).get("faces") or {})
+        mark = names.get(face)
+        p = next((p for p in pieces["pieces"] if p.get("part") and p["mark"] == mark and lift in p.get("lifts", [])), None)
+        if not p:
+            return {"mark": mark}
+        v = pieces["values"].get(p["length"]) or {}
+        return {"mark": mark, "part": p["part"], "name": p["length"], "lifts": p["lifts"],
+                "kind": v.get("kind"), "text": v.get("text"), "value": v.get("value"), "source": v.get("note", "")}
 
     def _text_view(self, con, name, v) -> dict | None:
         if v.get("kind") != "text" or not v.get("text"):
@@ -276,6 +302,13 @@ class Session:
                                            r.width * ZOOM_TEXT, r.height * ZOOM_TEXT]}
 
     def _show(self, step, payload) -> dict:
+        out = self._show_step(step, payload)
+        if isinstance(payload, dict) and payload.get("core") is not None:
+            for v in out.get("views", []):
+                v["core"] = payload["core"].id
+        return out
+
+    def _show_step(self, step, payload) -> dict:
         con = store.connect(self.db_path)
         if step == "register":
             rows = con.execute("SELECT s.drawing_number, s.title, s.revision, d.role FROM sheets s "
@@ -309,7 +342,8 @@ class Session:
             return {"summary": ", ".join(f"{p['mark']} {p['part']} ({', '.join(p['lifts'])})" for p in extra) or "none",
                     "pieces": extra,
                     "values": {p["length"]: payload["values"].get(p["length"]) for p in extra},
-                    "views": [self._plan_view(con, fc, faces or None) for fc in payload["core"].levels if fc.measure.extras]}
+                    "views": [self._plan_view(con, fc, faces or None, pieces=payload) for fc in payload["core"].levels
+                              if fc.measure.extras]}
         if step == "openings":
             spec, found = payload["spec"], payload["found"]
             mo = spec.get("measure_openings")
@@ -322,17 +356,21 @@ class Session:
             y0 = (min(ys) if ys else 0) - 120
             y1 = (max(ys) if ys else row["height_pt"]) + 60
             fx0, fy0, fx1, fy1 = x0, y0, x1, y1
+            boxes = [o.bbox for o in found if o.bbox]
+            if boxes:        # open on the doors QTM found, with their walls' level lines either side
+                fx0, fx1 = min(b[0] for b in boxes) - 60, max(b[2] for b in boxes) + 60
             row, page, (x0, y0), (img, w, h) = self._sheet_image(con, mo["sheet"], ZOOM_ELEV)
             from .scale import parse_scale
             k = (parse_scale(row["scale_text"]).ratio or 100) * 25.4 / 72
             return {"summary": f"{len(found)} doors on {mo['sheet']}", "openings": spec["openings"],
                     "lifts": [l["name"] for l in spec["lifts"]],
-                    "view": {"img": img, "w": w, "h": h, "sheet": mo["sheet"], "rev": row["revision"],
+                    "view": {"img": img, "w": w, "h": h, "zoom": ZOOM_ELEV, "sheet": mo["sheet"], "rev": row["revision"],
                              "focus": [fx0 * ZOOM_ELEV, fy0 * ZOOM_ELEV, (fx1 - fx0) * ZOOM_ELEV, (fy1 - fy0) * ZOOM_ELEV],
                              "title": row["title"], "mm_per_px": k / ZOOM_ELEV,
                              "walls": [{"mark": m, "x": (a - x0) * ZOOM_ELEV, "w": (b - a) * ZOOM_ELEV}
                                        for m, (a, b) in mo["walls"].items()],
                              "doors": [{"wall": o.wall, "lift": o.lift, "mm": f"{o.width_mm:.0f} x {o.height_mm:.0f}",
+                                        "width_mm": round(o.width_mm), "height_mm": round(o.height_mm),
                                         "x": (o.bbox[0] - x0) * ZOOM_ELEV, "y": (o.bbox[1] - y0) * ZOOM_ELEV,
                                         "w": (o.bbox[2] - o.bbox[0]) * ZOOM_ELEV, "h": (o.bbox[3] - o.bbox[1]) * ZOOM_ELEV}
                                        for o in found if o.bbox]}}
@@ -345,6 +383,8 @@ class Session:
         results, excs = run(self.spec_path, con)
         out = {"conventions": {}}
         for r in results:
+            for lm in r.measures:
+                self._trial_cal[lm.sheet] = (lm.calibration.value, lm.calibration_checks)
             out["conventions"][r.convention] = {
                 "rows": [{"wall": l.wall, "lift": l.lift, "height": l.height_m, "gross": l.gross_m3,
                           "openings": l.openings_m3, "net": l.net_m3, "status": l.status.value,
@@ -361,12 +401,35 @@ class Session:
                              for e in excs]
         out["summary"] = " · ".join(f"{s} {v:.3f} m³" for s, v in out["conventions"].get("to_soffit", {})
                                     .get("totals", {}).items())
+        # what changed since the last time the quantities were worked out (after a correction)
+        now = {c: dict(v["totals"]) for c, v in out["conventions"].items()}
+        out["before"] = self.last_totals
+        self.last_totals = now
         return out
+
+    def _supersede_step_answers(self, name: str):
+        """A newer answer wins: drop the same value from corrections saved with a step,
+        or a re-run would put the older one back."""
+        fixes = self.saved_fixes()
+        changed = False
+        for step, fix in list(fixes.items()):
+            ans = [a for a in fix.get("answers", []) if a["name"] != name]
+            if len(ans) != len(fix.get("answers", [])):
+                changed = True
+                if ans:
+                    fix["answers"] = ans
+                else:
+                    fix.pop("answers")
+                if not fix:
+                    fixes.pop(step)
+        if changed:
+            self._fixes_path.write_text(json.dumps(fixes, indent=1))
 
     def answer(self, name: str, value: float, note: str) -> dict:
         from .trial import record_answer
         con = store.connect(self.db_path)
         record_answer(self.spec_path, con, name, value, note or "answered in the live app")
+        self._supersede_step_answers(name)
         if self.state == "done":
             self._event("quantities", **self.quantities(con))
         return {"ok": True}
@@ -379,3 +442,125 @@ class Session:
         self._event("quantities", **self.quantities())
         return {"ok": True}
 
+
+
+    # ---------- the operator's own measurements ----------
+    @property
+    def _measurements_path(self) -> Path:
+        return self.work_dir / "measurements.json"
+
+    def measurements(self) -> list[dict]:
+        try:
+            return json.loads(self._measurements_path.read_text())
+        except (OSError, ValueError):
+            return []
+
+    def sheet_scale(self, con, sheet: str) -> tuple[float | None, str, str]:
+        """The scale to measure a sheet with: (mm per point, status, how it was checked).
+        The stated scale, checked by the printed ruler and written dimensions: the operator's
+        own scale checks (stored), or the written core sizes QTM checked on the last run."""
+        row = store.find_sheet(con, sheet)
+        cal = store.current_calibration(con, row["id"])
+        if cal is None or cal["mm_per_pt"] is None:
+            return None, "Unresolved", "the stated scale could not be read or the checks disagree"
+        status = cal["status"]
+        checks = json.loads(cal["checks_json"] or "[]")
+        mine = [c for c in checks if c["name"] == "written_dimension"]
+        note = f"stated {cal['stated_text']}"
+        if mine:
+            note += f"; {sum(c['passed'] for c in mine)} of {len(mine)} written dimensions you checked agree"
+        trial = self._trial_cal.get(sheet)
+        if status != "Verified" and trial and trial[0] == "Verified":
+            status, note = "Verified", note + f"; checked by QTM on the last run ({trial[1]})"
+        return cal["mm_per_pt"], status, note
+
+    def _snapper(self, con, sheet: str):
+        if sheet not in self._snappers:
+            from .pdf_source import extract_paths
+            from .shx import glyphs_from_paths, group_words
+            from .takeoff_measure import Snapper
+            with self._pdf_lock:
+                _, page = self._page(con, sheet)
+                paths = extract_paths(page)
+            words = [w.bbox for w in group_words(glyphs_from_paths(paths)) if len(w.glyphs) >= 2]
+            self._snappers[sheet] = Snapper(paths, text_boxes=words)
+        return self._snappers[sheet]
+
+    def snap(self, img: str, x: float, y: float, r_px: float) -> dict:
+        """Snap a point given in image pixels to the nearest drawn corner or edge."""
+        sheet, z = self._img_sheet[img]
+        hit = self._snapper(store.connect(self.db_path), sheet).snap(x / z, y / z, r_px / z)
+        return {"x": hit[0] * z, "y": hit[1] * z, "kind": hit[2]} if hit else {"kind": None}
+
+    def scale_info(self, img: str) -> dict:
+        sheet, _ = self._img_sheet[img]
+        k, status, note = self.sheet_scale(store.connect(self.db_path), sheet)
+        return {"sheet": sheet, "mm_per_pt": k, "status": status, "note": note}
+
+    def add_measurement(self, m: dict) -> dict:
+        """Measure what the operator drew (Python does the measuring), keep it, and if asked
+        use it as an answer to a value, or as a check of the sheet's scale."""
+        from .takeoff_measure import measure
+        sheet, z = self._img_sheet[m["img"]]
+        con = store.connect(self.db_path)
+        row = store.find_sheet(con, sheet)
+
+        def pts(shape):
+            return [{"x": p["x"] / z, "y": p["y"] / z, **({"via": {"x": p["via"]["x"] / z, "y": p["via"]["y"] / z}}
+                                                         if p.get("via") else {})} for p in shape]
+        points, holes = pts(m["points"]), [pts(h) for h in m.get("holes") or [] if len(h) >= 3]
+        result = {}
+        if m.get("check_written_mm"):                # the operator's scale check: a written dimension
+            from .ingest import check_written_dimension
+            from .scale import WrittenDimension
+            from .takeoff_measure import length
+            d = length(points[:2])
+            xs, ys = [p["x"] for p in points[:2]], [p["y"] for p in points[:2]]
+            cal, excs = check_written_dimension(con, sheet, WrittenDimension(
+                float(m["check_written_mm"]), d, "operator", m.get("note") or "checked in the live app",
+                (min(xs), min(ys), max(xs), max(ys))))
+            result["scale_check"] = {"status": cal.status.value,
+                                     "checks": [{"ok": c.passed, "what": c.detail} for c in cal.checks],
+                                     "problems": [e.message for e in excs]}
+        k, status, note = self.sheet_scale(con, sheet)
+        meas = measure(m["kind"], sheet, row["revision"], points, holes, k, status, note)
+        if k is None:
+            return {"ok": False, "error": f"{sheet} has no usable scale, so nothing can be measured on it", **result}
+        entry = {"id": (max([x["id"] for x in self.measurements()] or [0]) + 1), "at": time.strftime("%Y-%m-%d %H:%M"),
+                 "step": m.get("step"), "sheet": sheet, "revision": row["revision"], "kind": meas.kind,
+                 "points": meas.points, "holes": meas.holes, "arcs": meas.arcs, "length_m": meas.length_m,
+                 "area_m2": meas.area_m2, "perimeter_m": meas.perimeter_m, "mm_per_pt": k,
+                 "scale_status": status, "scale_note": note, "what": meas.describe(),
+                 "label": m.get("label") or "", "answer_for": None, "check_written_mm": m.get("check_written_mm")}
+        replaces = m.get("replaces")
+        if m.get("answer"):
+            from .trial import record_answer
+            name, value = m["answer"], meas.area_m2 if meas.kind == "area" else meas.length_m
+            if not self.spec_path.exists():
+                return {"ok": False, "error": "QTM has not written the takeoff yet: measure again when the run has finished"}
+            spec = json.loads(self.spec_path.read_text())
+            if name not in spec["values"]:
+                return {"ok": False, "error": f"{name} is not a value in this takeoff"}
+            if status != "Verified":
+                entry["warning"] = (f"the scale of {sheet} is {status} ({note}); check it with two written dimensions "
+                                    f"(Check scale) before relying on this")
+            record_answer(self.spec_path, con, name, round(value, 4),
+                          f"measured by the operator: {meas.describe()}; measurement #{entry['id']}"
+                          + (f"; {m['note']}" if m.get("note") else ""))
+            entry["answer_for"] = name
+            self._supersede_step_answers(name)
+        all_m = self.measurements()
+        if replaces:
+            for x in all_m:
+                if x["id"] == replaces:
+                    x["replaced_by"] = entry["id"]
+        all_m.append(entry)
+        self._measurements_path.write_text(json.dumps(all_m, indent=1))
+        if entry["answer_for"] and self.state == "done":
+            self._event("quantities", **self.quantities(con))
+        return {"ok": True, "measurement": entry, **result}
+
+    def delete_measurement(self, mid: int) -> dict:
+        all_m = [x for x in self.measurements() if x["id"] != mid]
+        self._measurements_path.write_text(json.dumps(all_m, indent=1))
+        return {"ok": True}

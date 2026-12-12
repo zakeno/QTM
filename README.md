@@ -134,3 +134,15 @@ for you at each step. What you correct there is used by the rest of the run:
 
 After the run, the questions still open can be answered on the same page and the quantities
 update.
+
+### Measuring on the drawing
+
+In the live app, Line, Polyline and Area measure on any plan or elevation at the sheet's scale.
+Points snap to drawn corners (square), middles of lines (triangle) and lines (circle); letters of
+wall tags and hatch dots are ignored. Hold Shift for a straight line. In Polyline and Area, Arc
+(key A) makes the next edge a three-point arc: click a point on the curve, then its end. An area
+can have cut-outs. Drag a point to move it. "Check scale" measures a written dimension; two that
+agree make the sheet's scale Verified (stored like `qtm check-dim`). Python measures every saved
+shape again from its points (qtm/takeoff_measure.py). A measurement can be used as the value of an
+input: it is saved as an answer with the sheet, revision and points, and a newer answer replaces a
+correction saved earlier with a step. Measurements are kept in work/measurements.json.
