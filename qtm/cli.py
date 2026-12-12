@@ -124,6 +124,12 @@ def _cmd_app(a) -> int:
     return 0
 
 
+def _cmd_workbench(a) -> int:
+    from .wb.server import serve
+    serve(a.db, a.drawings, a.work, a.alphabet, a.port, not a.no_browser)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="qtm")
     p.add_argument("--db", default="qtm.sqlite", help="project database (default qtm.sqlite)")
@@ -179,6 +185,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-browser", action="store_true")
     s.set_defaults(fn=_cmd_app)
+
+    s = sub.add_parser("workbench", help="open the phase 1 workbench: take off any element on any sheet")
+    s.add_argument("--drawings", default=".", help="folder with the PDF drawing sets")
+    s.add_argument("--work", default="work", help="folder for the job, its history and exports")
+    s.add_argument("--alphabet", default=None, help="learned letter shapes (default: the one shipped with QTM)")
+    s.add_argument("--port", type=int, default=8766)
+    s.add_argument("--no-browser", action="store_true")
+    s.set_defaults(fn=_cmd_workbench)
 
     a = p.parse_args(argv)
     return a.fn(a)

@@ -3,7 +3,7 @@ name = "qtm"
 version = "0.1.0"
 description = "Local, AI-assisted quantity takeoff for reinforced concrete from 2D PDF drawings"
 requires-python = ">=3.11"
-dependencies = ["pymupdf>=1.24", "shapely>=2.0"]
+dependencies = ["pymupdf>=1.24", "shapely>=2.0", "openpyxl>=3.1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -18,10 +18,10 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["qtm", "qtm.quantities"]
+packages = ["qtm", "qtm.quantities", "qtm.wb"]
 
 [tool.setuptools.package-data]
-qtm = ["live_page.html"]
+qtm = ["live_page.html", "wb/page.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
