@@ -27,7 +27,7 @@ button:disabled{opacity:.5;cursor:default}
 main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:22px;padding:16px 0}
 @media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}}
 .tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}.tabs button{flex:none;min-height:38px;font-size:14px}
-.stage{position:relative;border:1px solid var(--line);background:#fff;overflow:auto;max-height:76vh;touch-action:none}
+.stage{position:relative;border:1px solid var(--line);background:#fff;overflow:auto;height:72vh;touch-action:none}
 .canvas{position:relative;width:100%}.canvas img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
 .canvas svg{position:absolute;inset:0;width:100%;height:100%}
 .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
@@ -101,8 +101,16 @@ async function poll() {
   }
   setTimeout(poll, S.state === "running" ? 700 : 1500);
 }
-function show(step) { shown = step; viewIx = 0; tool = "look"; pts = []; pin = null; zoom = step === "openings" ? 2.25 : 1.4; render(); requestAnimationFrame(centre); }
-function centre() { const st = $("stage"); st.scrollLeft = (st.scrollWidth - st.clientWidth) / 2; st.scrollTop = (st.scrollHeight - st.clientHeight) / 2; }
+function show(step) { shown = step; viewIx = 0; tool = "look"; pts = []; pin = null; render(); requestAnimationFrame(focusView); }
+function focusView() {
+  // zoom in on what QTM found; "Whole sheet" zooms out to the full drawing
+  const v = cur(); if (!v || !v.focus) return;
+  const st = $("stage"), [fx, fy, fw, fh] = v.focus;
+  const z = Math.max(1, Math.min(12, 0.85 * Math.min(v.w / fw, (st.clientHeight / st.clientWidth) * v.w / fh)));
+  zoom = z; $("canvas").style.width = zoom * 100 + "%";
+  const k = $("canvas").getBoundingClientRect().width / v.w;
+  st.scrollLeft = (fx + fw / 2) * k - st.clientWidth / 2; st.scrollTop = (fy + fh / 2) * k - st.clientHeight / 2;
+}
 function ev(step) { return S.events.find((e) => e.step === step); }
 function draft(step) {
   if (!drafts[step]) { const f = JSON.parse(JSON.stringify((S.fixes || {})[step] || {})); if (f.answers) f.answersMap = Object.fromEntries(f.answers.map((a) => [a.name, a.value])); drafts[step] = f; }
@@ -149,7 +157,7 @@ function tabs(e) {
   const v = vs[viewIx], ed = editable(e.step);
   const tl = [["look", "Move / select"], ...(v && v.mm_per_px ? [["measure", "Measure a line"]] : []), ...(e.step === "openings" && ed ? [["door", "Draw a missed door"]] : []), ...(vs.length ? [["pin", "Pin a note"]] : [])];
   $("tools").innerHTML = !vs.length ? "" : tl.map(([t, l]) => `<button data-tool="${t}" class="${tool === t ? "on" : ""}">${l}</button>`).join("") +
-    `<span class="zoombar"><button data-zoom="out" aria-label="Zoom out">− Zoom out</button><button data-zoom="fit">Fit</button><button data-zoom="in" aria-label="Zoom in">+ Zoom in</button></span><span id="mout" class="hint">${{ look: "Drag to move around. Pinch or ⌘ + scroll to zoom.", measure: "Click one end of the line.", door: "Drag a box over the door it missed.", pin: "Click the spot the note is about." }[tool]}</span>`;
+    `<span class="zoombar"><button data-zoom="out" aria-label="Zoom out">− Zoom out</button><button data-zoom="fit">Whole sheet</button><button data-zoom="focus">QTM's area</button><button data-zoom="in" aria-label="Zoom in">+ Zoom in</button></span><span id="mout" class="hint">${{ look: "Drag to move around. Pinch or ⌘ + scroll to zoom. “Whole sheet” shows the full drawing.", measure: "Click one end of the line.", door: "Drag a box over the door it missed.", pin: "Click the spot the note is about." }[tool]}</span>`;
 }
 
 function stage(e) {
@@ -158,7 +166,7 @@ function stage(e) {
   if (e.step === "values") $("textgrid").innerHTML = e.values.filter((v) => v.view).map((v) => `<figure><img src="/img/${v.view.img}" alt="" style="width:100%;display:block"><svg viewBox="0 0 ${v.view.w} ${v.view.h}" style="position:absolute;left:0;top:0;width:100%;aspect-ratio:${v.view.w}/${v.view.h}"><rect x="${v.view.box[0] - 4}" y="${v.view.box[1] - 4}" width="${v.view.box[2] + 8}" height="${v.view.box[3] + 8}" fill="none" stroke="#e8401a" stroke-width="4"/></svg><figcaption><b>${esc(v.name)}</b>: “${esc(v.text)}” on ${esc(v.sheet)} rev ${esc(v.view.rev)}</figcaption></figure>`).join("");
   if (!vs.length) { $("cap").textContent = e.step === "values" ? "Each written value, cut from the sheet it was read on. The red box is the text it matched." : ""; return; }
   const v = vs[Math.min(viewIx, vs.length - 1)];
-  const img = $("img"); if (img.dataset.k !== v.img) { img.src = "/img/" + v.img; img.dataset.k = v.img; }
+  const img = $("img"); if (img.dataset.k !== v.img) { img.width = v.w; img.height = v.h; img.style.aspectRatio = `${v.w} / ${v.h}`; img.src = "/img/" + v.img; img.dataset.k = v.img; }
   $("canvas").style.width = zoom * 100 + "%";
   $("stage").className = "stage" + (tool === "look" ? "" : " pick");
   const ov = $("ov"); ov.setAttribute("viewBox", `0 0 ${v.w} ${v.h}`);
@@ -166,6 +174,7 @@ function stage(e) {
   let s = "";
   const T = (x, y, t, size = 26, attrs = "") => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke" font-family="Arial Narrow, sans-serif" ${attrs}>${esc(t)}</text>`;
   if (v.outline) s += `<path d="${v.outline.map((r) => "M" + r.map((p) => p.join(",")).join(" L") + "Z").join(" ")}" fill="rgba(232,64,26,.18)" stroke="#e8401a" stroke-width="3" fill-rule="evenodd"/>`;
+  if (v.others) s += v.others.map((o) => `<path d="${o.outline.map((r) => "M" + r.map((p) => p.join(",")).join(" L") + "Z").join(" ")}" fill="rgba(30,90,200,.15)" stroke="#1e5ac8" stroke-width="4" fill-rule="evenodd"/>` + (o.outline[0] ? `<text x="${o.outline[0][0][0]}" y="${o.outline[0][0][1] - 12}" font-size="40" font-weight="800" fill="#1e5ac8" stroke="#fff" stroke-width="6" paint-order="stroke">${esc(o.id)}</text>` : "")).join("");
   if (v.extras) s += v.extras.map((x) => `<rect x="${x.x}" y="${x.y}" width="${x.w}" height="${x.h}" fill="none" stroke="#111" stroke-width="2.5" stroke-dasharray="8 5"/>` + T(x.x + x.w / 2, x.y - 8, x.mm + " mm", 20)).join("");
   if (v.labels) { const faces = { ...(ev("faces") || {}).faces, ...((draft("faces")).faces || {}) };
     s += v.labels.map((l) => `<g data-face-pick="${l.face}" style="cursor:pointer"><rect x="${l.x - 44}" y="${l.y - 20}" width="88" height="40" rx="6" fill="rgba(255,255,255,.85)" stroke="#e8401a" stroke-width="2"/>${T(l.x, l.y + 9, faces[l.face] || l.mark)}</g>`).join(""); }
@@ -180,7 +189,7 @@ function stage(e) {
   if (pin && pin.sheet === v.sheet) pins.push({ ...pin, i: "new", open: true });
   s += pins.map((n) => `<g><circle cx="${n.x}" cy="${n.y}" r="14" fill="${n.open ? "#111" : "#999"}" stroke="#fff" stroke-width="3"/><text x="${n.x}" y="${n.y + 6}" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">${n.i === "new" ? "?" : n.i + 1}</text></g>`).join("");
   ov.innerHTML = s;
-  $("cap").textContent = `${v.sheet} rev ${v.rev ?? "?"}${v.title ? ": " + v.title : ""}.` + (v.outline ? " Red: the wall fill QTM measured." : "") + (v.labels ? " Click a wall name to correct it." : "") + (v.extras && v.extras.length ? " Dashed: pieces past the core." : "") + (v.doors ? " Red boxes: the doors QTM found. Click one to remove it." : "");
+  $("cap").textContent = `${v.sheet} rev ${v.rev ?? "?"}${v.title ? ": " + v.title : ""}.` + (v.outline ? " Red: the wall fill QTM measured." : "") + (v.others && v.others.length ? " Blue: other cores it found on this sheet." : "") + (v.labels ? " Click a wall name to correct it." : "") + (v.extras && v.extras.length ? " Dashed: pieces past the core." : "") + (v.doors ? " Red boxes: the doors QTM found. Click one to remove it." : "");
 }
 
 const LBL = { register: "", cores: "", faces: "", values: "", pieces: "", openings: "" };
@@ -243,7 +252,7 @@ function pt(evt) { const r = $("ov").getBoundingClientRect(), v = cur(); return 
 function setZoom(z, cx, cy) {
   const st = $("stage"), r = st.getBoundingClientRect(); cx = cx ?? r.left + r.width / 2; cy = cy ?? r.top + r.height / 2;
   const fx = (st.scrollLeft + cx - r.left) / st.scrollWidth, fy = (st.scrollTop + cy - r.top) / st.scrollHeight;
-  zoom = Math.max(1, Math.min(8, z)); $("canvas").style.width = zoom * 100 + "%";
+  zoom = Math.max(1, Math.min(12, z)); $("canvas").style.width = zoom * 100 + "%";
   st.scrollLeft = fx * st.scrollWidth - (cx - r.left); st.scrollTop = fy * st.scrollHeight - (cy - r.top);
 }
 function buildFix(e) {
@@ -267,9 +276,9 @@ document.addEventListener("click", async (evt) => {
   const d = t.dataset;
   try {
     if (d.show) show(d.show);
-    if (d.view) { viewIx = +d.view; pts = []; render(); }
+    if (d.view) { viewIx = +d.view; pts = []; render(); requestAnimationFrame(focusView); }
     if (d.tool) { tool = d.tool; pts = []; render(); }
-    if (d.zoom) d.zoom === "fit" ? setZoom(1) : setZoom(zoom * (d.zoom === "in" ? 1.5 : 1 / 1.5));
+    if (d.zoom) d.zoom === "fit" ? setZoom(1) : d.zoom === "focus" ? focusView() : setZoom(zoom * (d.zoom === "in" ? 1.5 : 1 / 1.5));
     if (d.conv) { conv = d.conv; results(); }
     if (d.facePick) { const inp = document.querySelector(`[data-face="${d.facePick}"]`); if (inp && !inp.disabled) { inp.focus(); inp.select(); } }
     if (d.door !== undefined && tool === "look" && editable("openings")) { const dr = draft("openings"), i = +d.door; dr.removed = (dr.removed || []).includes(i) ? dr.removed.filter((x) => x !== i) : [...(dr.removed || []), i]; render(); }

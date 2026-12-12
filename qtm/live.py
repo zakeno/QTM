@@ -30,8 +30,8 @@ import pymupdf
 from . import store
 from .pdf_source import open_verified
 
-ZOOM_PLAN = 4.0
-ZOOM_ELEV = 1.6
+ZOOM_PLAN = 2.5      # whole sheets are shown: zoom out to the full sheet, in to the detail
+ZOOM_ELEV = 2.5
 ZOOM_TEXT = 3.0
 STEPS = ["register", "cores", "faces", "values", "pieces", "openings", "quantities"]
 STEP_TITLES = {"register": "Read the drawing register", "cores": "Find the lift core on the slab plans",
@@ -91,6 +91,7 @@ class Session:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.spec_path = self.work_dir / "lift_core.generated.json"
         self.pending: list[dict] = []
+        self._sheet_imgs: dict = {}
 
     # ---------- state for the page ----------
     def snapshot(self) -> dict:
@@ -226,17 +227,27 @@ class Session:
             self._docs[row["document_id"]] = open_verified(d["path"], d["sha256"])
         return row, self._docs[row["document_id"]][row["page_index"]]
 
-    def _plan_view(self, con, fc, faces=None, extras=True) -> dict:
-        row, page = self._page(con, fc.sheet)
+    def _sheet_image(self, con, sheet: str, zoom: float):
+        """The whole sheet, rendered once per session and reused by every step."""
+        row, page = self._page(con, sheet)
+        key = (sheet, row["document_id"], zoom)
+        if key not in self._sheet_imgs:
+            jpeg, w, h = render(page, (0, 0, row["width_pt"], row["height_pt"]), zoom)
+            self._sheet_imgs[key] = (self.images.add(jpeg), w, h)
+        return row, page, (0.0, 0.0), self._sheet_imgs[key]
+
+    def _plan_view(self, con, fc, faces=None, extras=True, others=()) -> dict:
+        row, page, rect, (img, w, h) = self._sheet_image(con, fc.sheet, ZOOM_PLAN)
         bx0, by0, bx1, by1 = fc.bounds_pt
-        rect = (bx0 - 45, by0 - 45, bx1 + 45, by1 + 45)
-        jpeg, w, h = render(page, rect, ZOOM_PLAN)
         m = fc.measure
         ix0, iy0, ix1, iy1 = m.inner
         ox0, oy0, ox1, oy1 = m.outer
         mid = {"top": ((ix0 + ix1) / 2, (oy0 + iy0) / 2), "bottom": ((ix0 + ix1) / 2, (iy1 + oy1) / 2),
                "left": ((ox0 + ix0) / 2, (iy0 + iy1) / 2), "right": ((ix1 + ox1) / 2, (iy0 + iy1) / 2)}
-        view = {"img": self.images.add(jpeg), "w": w, "h": h, "sheet": fc.sheet, "rev": row["revision"],
+        z = ZOOM_PLAN
+        view = {"img": img, "w": w, "h": h, "sheet": fc.sheet, "rev": row["revision"],
+                "focus": [(bx0 - 60) * z, (by0 - 60) * z, (bx1 - bx0 + 120) * z, (by1 - by0 + 120) * z],
+                "others": [{"id": cid, "outline": [_px(r, 0, 0, z) for r in (o.outline_pt or [])]} for cid, o in others],
                 "title": row["title"], "lift": fc.lift or "PIT", "mm_per_px": fc.mm_per_pt / ZOOM_PLAN,
                 "outline": [_px(r, rect[0], rect[1], ZOOM_PLAN) for r in (fc.outline_pt or [])],
                 "inner_mm": [round(v) for v in fc.inner_mm], "labels": []}
@@ -278,7 +289,9 @@ class Session:
             return {"summary": f"{len(payload['plans'])} slab plans; lift core {core.id} on {len(core.levels)} of them",
                     "cores": [{"id": c.id, "plans": [l.sheet for l in c.levels],
                                "shaft_mm": [round(v) for v in c.shaft_mm]} for c in payload["cores"]],
-                    "chosen": core.id, "views": [self._plan_view(con, fc, extras=False) for fc in core.levels]}
+                    "chosen": core.id, "views": [self._plan_view(con, fc, extras=False, others=[
+                        (c.id, l) for c in payload["cores"] if c is not core for l in c.levels if l.sheet == fc.sheet])
+                        for fc in core.levels]}
         if step == "faces":
             faces, core = payload["faces"], payload["core"]
             disagree = {f: v for f, v in payload["votes"].items() if len(v) > 1}
@@ -308,12 +321,14 @@ class Session:
             x1 = max(b for _, b in mo["walls"].values()) + 10
             y0 = (min(ys) if ys else 0) - 120
             y1 = (max(ys) if ys else row["height_pt"]) + 60
-            jpeg, w, h = render(page, (x0, y0, x1, y1), ZOOM_ELEV)
+            fx0, fy0, fx1, fy1 = x0, y0, x1, y1
+            row, page, (x0, y0), (img, w, h) = self._sheet_image(con, mo["sheet"], ZOOM_ELEV)
             from .scale import parse_scale
             k = (parse_scale(row["scale_text"]).ratio or 100) * 25.4 / 72
             return {"summary": f"{len(found)} doors on {mo['sheet']}", "openings": spec["openings"],
                     "lifts": [l["name"] for l in spec["lifts"]],
-                    "view": {"img": self.images.add(jpeg), "w": w, "h": h, "sheet": mo["sheet"], "rev": row["revision"],
+                    "view": {"img": img, "w": w, "h": h, "sheet": mo["sheet"], "rev": row["revision"],
+                             "focus": [fx0 * ZOOM_ELEV, fy0 * ZOOM_ELEV, (fx1 - fx0) * ZOOM_ELEV, (fy1 - fy0) * ZOOM_ELEV],
                              "title": row["title"], "mm_per_px": k / ZOOM_ELEV,
                              "walls": [{"mark": m, "x": (a - x0) * ZOOM_ELEV, "w": (b - a) * ZOOM_ELEV}
                                        for m, (a, b) in mo["walls"].items()],
