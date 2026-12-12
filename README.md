@@ -110,3 +110,27 @@ Drawings are client documents and are never committed (see `.gitignore`).
 Anything it cannot read for certain is written as a question with the sheets to look at, and
 `qtm review` asks them. On the Casula set the generated file gives the same quantities, wall by wall
 and lift by lift, as the hand-written one (once the same questions are answered the same way).
+
+## Live app: watch QTM work and correct it as it goes
+
+```bash
+qtm --db casula.sqlite app --drawings /folder/with/pdfs --work trials
+```
+
+On a Mac, double-click `mac/Start QTM.command` instead (first start sets everything up; drawings go in
+`~/QTM/drawings`). The app runs on this computer only (`127.0.0.1`) and opens in the browser.
+
+It runs the drawing read step by step and draws each result over the sheet it came from:
+register, lift core on each slab plan, wall names, written sizes and levels, tails and
+extensions, doors on the elevations, then the quantities. With "stop after each step" on, it waits
+for you at each step. What you correct there is used by the rest of the run:
+
+- pick another core, or rename a wall (the later steps use the new name);
+- type a value or a length (measure it on the plan with "Measure a line"): saved as your answer,
+  stamped with the sheet's revision, like `qtm review`;
+- click a door on the elevation to remove it, or draw a door it missed. The door count is then
+  yours: the difference from the drawing stays in the exception register as a warning with your
+  reason, instead of making the walls Unresolved.
+
+After the run, the questions still open can be answered on the same page and the quantities
+update.

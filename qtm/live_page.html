@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QTM live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3ece8);--mute:light-dark(#5d5d5d,#b3a8a2);--line:light-dark(#e3e3e3,#3a2f2a);--acc:light-dark(#e8401a,#ff6a45);--panel:light-dark(#f6f6f6,#1c1512)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Helvetica Neue",Arial,system-ui,sans-serif}
+h1,h2,.fig{font-family:"Arial Narrow","Helvetica Neue Condensed",sans-serif;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(30px,4vw,44px)}h2{font-size:26px;margin:0 0 8px}
+.wrap{max-width:1500px;margin:0 auto;padding:0 16px}
+header{background:var(--acc);color:#fff;padding:16px 0}
+header p{margin:4px 0 0}
+.figs{display:flex;flex-wrap:wrap;gap:8px 30px;margin-top:10px}.fig{font-size:36px}.figl{font-size:13px;opacity:.9}
+button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:6px 12px}
+button{cursor:pointer}button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.acc{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.rail{display:flex;gap:6px;overflow-x:auto;padding:12px 0;border-bottom:1px solid var(--line)}
+.rail button{flex:none;text-align:left;min-height:52px;font-size:14px}
+.rail .now{border-color:var(--acc);box-shadow:inset 0 0 0 2px var(--acc)}
+.rail .done::before{content:"✓ ";color:var(--acc);font-weight:700}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:22px;padding:16px 0}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}.tabs button{flex:none;min-height:38px;font-size:14px}
+.stage{position:relative;border:1px solid var(--line);background:#fff;overflow:auto;max-height:76vh;touch-action:none}
+.canvas{position:relative;width:100%}.canvas img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
+.canvas svg{position:absolute;inset:0;width:100%;height:100%}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.hint{font-size:14px;color:var(--mute);margin:6px 0}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--panel);margin-bottom:10px}
+.card.ask{border-color:var(--acc);border-width:2px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.row label{flex:1 1 10em}
+.chip{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;border:1.5px solid currentColor;white-space:nowrap}
+.Verified{color:var(--ink)}.Provisional{color:var(--acc)}.Unresolved{background:var(--acc);color:#fff;border-color:var(--acc)}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--mute)}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.textgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.textgrid figure{margin:0;border:1px solid var(--line);background:#fff;position:relative}
+.textgrid figcaption{background:var(--bg);font-size:13px;padding:6px}
+.err{white-space:pre-wrap;background:var(--acc);color:#fff;padding:12px;border-radius:8px}
+.busy::after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:middle}
+@keyframes s{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.busy::after{animation:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>QTM live</h1>
+  <p id="status">Ready. Choose the drawings and press Start.</p>
+  <div class="figs" id="figs"></div>
+</div></header>
+<div class="wrap">
+  <div class="rail" id="rail"></div>
+  <div id="startbox"></div>
+  <main id="main" hidden>
+    <div>
+      <div class="tabs" id="tabs"></div>
+      <div class="tools" id="tools"></div>
+      <div class="stage" id="stage"><div class="canvas" id="canvas"><img id="img" alt=""><svg id="ov"></svg></div></div>
+      <p class="hint" id="cap"></p>
+      <div class="textgrid" id="textgrid" hidden></div>
+    </div>
+    <div id="side"></div>
+  </main>
+  <section id="results" hidden></section>
+</div>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const f3 = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
+const api = async (path, body) => { const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json(); if (j.error) throw new Error(j.error); return j; };
+let S = null, shown = null, viewIx = 0, tool = "look", zoom = 1, pts = [], drag = null, conv = "to_soffit";
+let fix = {};            // correction being built for the step that is waiting
+let lastKey = "";
+
+async function poll() {
+  try { S = await api("/api/state"); } catch { $("status").textContent = "Lost contact with QTM. Is its window still open?"; return setTimeout(poll, 2000); }
+  const key = JSON.stringify([S.state, S.step, S.events.map((e) => e.step + e.at), S.error]);
+  if (key !== lastKey) {
+    const followLatest = !shown || shown === (S.events.at(-2) || {}).step || S.state === "waiting" || S.state === "done";
+    lastKey = key;
+    if (followLatest && S.events.length) { const ns = S.events.at(-1).step; if (ns !== shown) { shown = ns; viewIx = 0; fix = {}; pts = []; zoom = ns === "openings" ? 2.25 : 1; } }
+    render();
+  }
+  setTimeout(poll, S.state === "running" ? 700 : 1500);
+}
+
+function ev(step) { return S.events.find((e) => e.step === step); }
+function render() {
+  const st = { idle: "Ready. Choose the drawings and press Start.", running: "Working: " + (S.steps.find((s) => s.id === S.step) || {}).title + "…",
+    waiting: "Waiting for you: check this step, correct it if needed, then continue.", done: "Finished. Answer what's left below; the quantities update.", error: "Stopped on an error." }[S.state];
+  $("status").textContent = st; $("status").classList.toggle("busy", S.state === "running");
+  $("rail").innerHTML = S.steps.map((s) => { const e = ev(s.id); const now = S.step === s.id && S.state !== "done";
+    return `<button data-show="${s.id}" class="${e ? "done" : ""} ${now ? "now" : ""} ${shown === s.id ? "on" : ""}" ${e ? "" : "disabled"}>${esc(s.title)}${e ? `<br><span class="hint" style="margin:0;color:inherit">${esc(e.summary || "")}</span>` : ""}</button>`; }).join("");
+  if (S.state === "idle" || S.state === "error") startBox(); else $("startbox").innerHTML = "";
+  if (S.error) $("startbox").insertAdjacentHTML("afterbegin", `<div class="err">${esc(S.error)}</div>`);
+  const e = shown && ev(shown);
+  $("main").hidden = !e;
+  if (e) { tabs(e); side(e); stage(e); }
+  results();
+}
+
+function startBox() {
+  $("startbox").innerHTML = `<div class="card" style="margin-top:14px"><h2>Drawings</h2>
+    ${S.pdfs.length ? S.pdfs.map((p, i) => `<div class="row"><label>${esc(p.name)}</label><select data-role="${i}" aria-label="Kind of drawings">${["structural", "architectural"].map((r) => `<option ${p.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>`).join("") : `<p>No PDFs in the drawings folder.</p>`}
+    <div class="row"><label><input type="checkbox" id="pause" checked style="min-height:auto"> Stop after each step so I can check it</label></div>
+    <button class="acc" id="startbtn" ${S.pdfs.length ? "" : "disabled"}>Start</button></div>`;
+}
+
+const LIFTVIEW = (v) => `${v.lift} · ${v.sheet}`;
+function views(e) {
+  if (e.views) return e.views.map((v) => ({ ...v, label: LIFTVIEW(v) }));
+  if (e.view) return [{ ...e.view, label: e.view.sheet }];
+  return [];
+}
+function tabs(e) {
+  const vs = views(e);
+  $("tabs").innerHTML = vs.length > 1 ? vs.map((v, i) => `<button data-view="${i}" class="${i === viewIx ? "on" : ""}">${esc(v.label)}</button>`).join("") : "";
+  const canMeasure = vs.length && vs[viewIx] && vs[viewIx].mm_per_px;
+  $("tools").innerHTML = !vs.length ? "" : [["look", "Look"], ...(canMeasure ? [["measure", "Measure a line"]] : []), ...(e.step === "openings" && S.state === "waiting" && S.step === "openings" ? [["door", "Draw a missed door"]] : [])]
+    .map(([t, l]) => `<button data-tool="${t}" class="${tool === t ? "on" : ""}">${l}</button>`).join("") +
+    `<button data-zoom="-1" aria-label="Zoom out">−</button><button data-zoom="1" aria-label="Zoom in">+</button><span id="mout" class="hint"></span>`;
+}
+
+function stage(e) {
+  const vs = views(e);
+  $("stage").hidden = !vs.length; $("textgrid").hidden = e.step !== "values";
+  if (e.step === "values") $("textgrid").innerHTML = e.values.filter((v) => v.view).map((v) => `<figure><img src="/img/${v.view.img}" alt="" style="width:100%;display:block"><svg viewBox="0 0 ${v.view.w} ${v.view.h}" style="position:absolute;left:0;top:0;width:100%;aspect-ratio:${v.view.w}/${v.view.h}"><rect x="${v.view.box[0] - 4}" y="${v.view.box[1] - 4}" width="${v.view.box[2] + 8}" height="${v.view.box[3] + 8}" fill="none" stroke="#e8401a" stroke-width="4"/></svg><figcaption><b>${esc(v.name)}</b>: “${esc(v.text)}” on ${esc(v.sheet)} rev ${esc(v.view.rev)}</figcaption></figure>`).join("");
+  if (!vs.length) { $("cap").textContent = e.step === "values" ? "Each written value, cut from the sheet it was read on. The red box is the text matched." : ""; return; }
+  const v = vs[Math.min(viewIx, vs.length - 1)];
+  const img = $("img"); if (img.dataset.k !== v.img) { img.src = "/img/" + v.img; img.dataset.k = v.img; }
+  $("canvas").style.width = zoom * 100 + "%";
+  const ov = $("ov"); ov.setAttribute("viewBox", `0 0 ${v.w} ${v.h}`);
+  let s = "";
+  const T = (x, y, t, size = 26, anchor = "middle") => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke" font-family="Arial Narrow, sans-serif">${esc(t)}</text>`;
+  if (v.outline) s += `<path d="${v.outline.map((r) => "M" + r.map((p) => p.join(",")).join(" L") + "Z").join(" ")}" fill="rgba(232,64,26,.18)" stroke="#e8401a" stroke-width="3" fill-rule="evenodd"/>`;
+  if (v.extras) s += v.extras.map((x) => `<rect x="${x.x}" y="${x.y}" width="${x.w}" height="${x.h}" fill="none" stroke="#111" stroke-width="2.5" stroke-dasharray="8 5"/>` + T(x.x + x.w / 2, x.y - 8, x.mm + " mm", 20)).join("");
+  if (v.labels) { const faces = { ...(ev("faces") || {}).faces, ...(fix.faces || {}) }; s += v.labels.map((l) => T(l.x, l.y + 9, faces[l.face] || l.mark)).join(""); }
+  if (v.walls) s += v.walls.map((w) => `<rect x="${w.x}" y="0" width="${w.w}" height="${v.h}" fill="none" stroke="#e8401a" stroke-width="1.5" stroke-dasharray="4 6"/>` + T(w.x + 8, 34, w.mark, 30, "start")).join("");
+  if (v.doors) s += v.doors.map((d, i) => { const off = (fix.removed || []).includes(i);
+    return `<g data-door="${i}" style="cursor:pointer"><rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" fill="${off ? "rgba(0,0,0,.08)" : "rgba(232,64,26,.25)"}" stroke="${off ? "#777" : "#e8401a"}" stroke-width="3" ${off ? 'stroke-dasharray="6 4"' : ""}/>${T(d.x + d.w / 2, d.y + d.h / 2, off ? "removed" : d.wall + " " + d.lift, 16)}</g>`; }).join("");
+  for (const a of fix.added || []) s += `<rect x="${a.box.x}" y="${a.box.y}" width="${a.box.w}" height="${a.box.h}" fill="rgba(17,17,17,.2)" stroke="#111" stroke-width="3"/>` + T(a.box.x + a.box.w / 2, a.box.y + a.box.h / 2, "your door " + a.wall + " " + a.lift, 16);
+  if (drag) s += `<rect x="${Math.min(drag.x0, drag.x1)}" y="${Math.min(drag.y0, drag.y1)}" width="${Math.abs(drag.x1 - drag.x0)}" height="${Math.abs(drag.y1 - drag.y0)}" fill="rgba(17,17,17,.15)" stroke="#111" stroke-width="3"/>`;
+  s += pts.map((q) => `<circle cx="${q.x}" cy="${q.y}" r="7" fill="#e8401a" stroke="#fff" stroke-width="2"/>`).join("");
+  if (pts.length === 2) s += `<line x1="${pts[0].x}" y1="${pts[0].y}" x2="${pts[1].x}" y2="${pts[1].y}" stroke="#e8401a" stroke-width="4"/>`;
+  ov.innerHTML = s;
+  $("cap").textContent = `${v.sheet} rev ${v.rev ?? "?"}${v.title ? ": " + v.title : ""}.` + (v.outline ? " Red: the wall fill QTM measured." : "") + (v.extras && v.extras.length ? " Dashed: pieces past the core." : "") + (v.doors ? " Red boxes: doors QTM found. Click one to remove it." : "");
+}
+
+function waitingHere(e) { return S.state === "waiting" && S.step === e.step; }
+function side(e) {
+  const w = waitingHere(e);
+  let h = `<div class="card ${w ? "ask" : ""}"><h2>${esc(e.title)}</h2><p>${esc(e.summary || "")}</p>`;
+  if (e.step === "register") {
+    h += `<p class="hint">${e.errors.length} drafting problems flagged in the title blocks.</p><div class="scroll" style="max-height:40vh"><table><tr><th>Sheet</th><th>Problem</th></tr>${e.errors.map((x) => `<tr><td>${esc(x.sheet)}</td><td>${esc(x.message)}</td></tr>`).join("")}</table></div>`;
+  }
+  if (e.step === "cores") {
+    h += `<p class="hint">Cores found on the plans. QTM takes the one on the most plans as the lift core.</p>` + e.cores.map((c) =>
+      `<div class="row"><label><input type="radio" name="core" value="${esc(c.id)}" ${((fix.core || e.chosen) === c.id) ? "checked" : ""} ${w ? "" : "disabled"} style="min-height:auto"> ${esc(c.id)}: shaft ${c.shaft_mm[0]} × ${c.shaft_mm[1]} mm, on ${esc(c.plans.join(", "))}</label></div>`).join("");
+  }
+  if (e.step === "faces") {
+    const faces = { ...e.faces, ...(fix.faces || {}) };
+    h += `<p class="hint">Read from the tags beside the walls. Correct a name if it's wrong.</p>` + ["top", "bottom", "left", "right"].map((f) =>
+      `<div class="row"><label>${f} wall${e.disagree[f] ? ` <span class="chip Provisional">plans disagree</span>` : ""}</label><input data-face="${f}" value="${esc(faces[f] || "")}" ${w ? "" : "disabled"} style="width:7em"></div>`).join("");
+  }
+  if (e.step === "values" || e.step === "pieces") {
+    const list = e.step === "values" ? e.values : Object.entries(e.values).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
+    h += `<p class="hint">${w ? "Type a value to correct it. It's saved as your answer." : ""}</p><div class="scroll"><table><tr><th>Value</th><th>Read</th><th>From</th>${w ? "<th>Yours</th>" : ""}</tr>` + list.map((v) =>
+      `<tr><td>${esc(v.name)}<br><span class="hint">${esc(v.note)}</span></td><td class="n">${esc(v.text || (v.unit === "m" && Math.abs(v.value) < 20 ? Math.round(v.value * 1000) + " mm" : v.value))}</td><td>${esc(v.sheet)} <span class="chip ${v.kind === "text" ? "Verified" : "Provisional"}">${esc(v.kind)}</span></td>${w ? `<td><input data-ans="${esc(v.name)}" data-unit="${esc(v.unit)}" value="${esc((fix.answers || {})[v.name] ?? "")}" style="width:6.5em" inputmode="decimal" aria-label="Your value for ${esc(v.name)}"></td>` : ""}</tr>`).join("") + "</table></div>";
+  }
+  if (e.step === "openings") {
+    h += `<p class="hint">Doors per wall and lift. Click a door on the elevation to remove it, or draw one it missed.</p>` + (e.openings || []).map((o) => `<div class="row">${esc(o.wall)} ${esc(o.lift)} × ${o.count}${o.operator ? " (yours)" : ""}</div>`).join("");
+  }
+  if (w) h += `<div class="row" style="margin-top:12px"><button class="acc" id="go">${Object.keys(fix).length ? "Continue with my correction" : "Looks right, continue"}</button></div>`;
+  h += "</div>";
+  $("side").innerHTML = h;
+}
+
+function results() {
+  const q = ev("quantities");
+  $("results").hidden = !q || !q.conventions;
+  if (!q || !q.conventions) { $("figs").innerHTML = ""; return; }
+  const c = q.conventions[conv];
+  $("figs").innerHTML = ["Verified", "Provisional", "Unresolved"].map((s) => `<div><div class="fig">${f3(c.totals[s] || 0)} m³</div><div class="figl">${s}${s === "Verified" ? " total" : ""}</div></div>`).join("");
+  const lifts = [...new Set(c.rows.map((r) => r.lift))];
+  $("results").innerHTML = `<div class="row"><h2 style="flex:1">Concrete by wall and lift</h2><button data-conv="to_soffit" class="${conv === "to_soffit" ? "on" : ""}">To slab soffit</button><button data-conv="full_height" class="${conv === "full_height" ? "on" : ""}">Full height</button></div>
+    <div class="scroll"><table><tr><th>Wall</th><th>Lift</th><th>Height m</th><th>Gross m³</th><th>Doors m³</th><th>Net m³</th><th>Status</th><th>Grade</th></tr>${lifts.flatMap((l) => c.rows.filter((r) => r.lift === l)).map((r) =>
+      `<tr><td>${esc(r.wall)}</td><td>${esc(r.lift)}</td><td class="n">${f3(r.height)}</td><td class="n">${f3(r.gross)}</td><td class="n">${r.openings ? "−" + f3(r.openings) : ""}</td><td class="n"><b>${f3(r.net)}</b></td><td><span class="chip ${esc(r.status)}">${esc(r.status)}</span> ${esc(r.issues.join(", "))}</td><td>${esc(r.grade)} <span class="chip ${esc(r.grade_status)}">${esc(r.grade_status)}</span></td></tr>`).join("")}</table></div>
+    <h2 style="margin-top:20px">What QTM still needs from you</h2>
+    ${q.questions.map((x) => `<div class="card ask"><div class="row"><label><b>${esc(x.name)}</b> <span class="chip ${esc(x.status)}">${esc(x.status)}</span><br><span class="hint">${esc(x.why)}</span><br><span class="hint">See: ${esc(x.see.join("; "))}</span></label>
+      <input data-qans="${esc(x.name)}" data-unit="${esc(x.unit)}" placeholder="${esc(x.unit === "m" && Math.abs(x.value) < 20 ? Math.round(x.value * 1000) + " mm" : x.value)}" style="width:7em" inputmode="decimal" aria-label="Answer for ${esc(x.name)}"><input data-qnote="${esc(x.name)}" placeholder="Note (why)" style="flex:1 1 12em"><button data-qsave="${esc(x.name)}">Save</button></div></div>`).join("") || "<p>Nothing. Every input is Verified.</p>"}
+    <h2 style="margin-top:20px">Formwork</h2><p class="hint">Total ${f3(Object.values(c.formwork_totals).reduce((a, b) => a + b, 0))} m²: Verified ${f3(c.formwork_totals.Verified || 0)} m², Provisional ${f3(c.formwork_totals.Provisional || 0)} m², Unresolved ${f3(c.formwork_totals.Unresolved || 0)} m².</p>
+    <h2 style="margin-top:20px">Exceptions</h2><div class="scroll"><table><tr><th>Severity</th><th>Code</th><th>Sheet</th><th>What</th></tr>${q.exceptions.map((x) => `<tr><td>${esc(x.sev)}</td><td>${esc(x.code)}</td><td>${esc(x.sheet)}</td><td>${esc(x.msg)}</td></tr>`).join("")}</table></div>`;
+}
+
+function toInternal(unit, typed) { const x = parseFloat(String(typed).replace(/,/g, "")); if (!isFinite(x)) return null; return unit === "m" && Math.abs(x) >= 20 && Math.abs(x) < 20000 ? x / 1000 : x; }
+function pt(evt) { const r = $("ov").getBoundingClientRect(), v = views(ev(shown))[viewIx]; return { x: (evt.clientX - r.left) * v.w / r.width, y: (evt.clientY - r.top) * v.h / r.height }; }
+
+document.addEventListener("click", async (evt) => {
+  const t = evt.target.closest("button,[data-door]"); if (!t) return;
+  const d = t.dataset;
+  if (d.show) { shown = d.show; viewIx = 0; zoom = d.show === "openings" ? 2.25 : 1; tool = "look"; pts = []; render(); }
+  if (d.view) { viewIx = +d.view; pts = []; render(); }
+  if (d.tool) { tool = d.tool; pts = []; render(); $("mout").textContent = tool === "measure" ? "Click one end of the line." : tool === "door" ? "Drag a box over the missed door." : ""; }
+  if (d.zoom) { zoom = Math.max(1, Math.min(4, zoom * (d.zoom > 0 ? 1.5 : 1 / 1.5))); render(); }
+  if (d.conv) { conv = d.conv; results(); }
+  if (d.door !== undefined && tool === "look" && waitingHere(ev(shown))) { const i = +d.door; fix.removed = (fix.removed || []).includes(i) ? fix.removed.filter((x) => x !== i) : [...(fix.removed || []), i]; if (!fix.removed.length) delete fix.removed; render(); }
+  if (t.id === "startbtn") { await api("/api/start", { pause: $("pause").checked, pdfs: S.pdfs }); shown = null; }
+  if (t.id === "go") { t.disabled = true; await api("/api/continue", { fix: buildFix(ev(shown)) }); fix = {}; }
+  if (d.qsave) { const name = d.qsave, inp = document.querySelector(`[data-qans="${CSS.escape(name)}"]`), v = toInternal(inp.dataset.unit, inp.value);
+    if (v === null) return alertBox("Type a number first.");
+    t.disabled = true; t.classList.add("busy"); try { await api("/api/answer", { name, value: v, note: document.querySelector(`[data-qnote="${CSS.escape(name)}"]`).value }); } catch (e) { alertBox(e.message); } }
+});
+function alertBox(m) { $("status").textContent = m; }
+document.addEventListener("change", (evt) => {
+  const t = evt.target;
+  if (t.dataset.role !== undefined) S.pdfs[+t.dataset.role].role = t.value;
+  if (t.name === "core") fix.core = t.value;
+  if (t.dataset.face) { fix.faces = { ...(fix.faces || {}), [t.dataset.face]: t.value.trim().toUpperCase() }; render(); }
+  if (t.dataset.ans) { const v = toInternal(t.dataset.unit, t.value); fix.answers = { ...(fix.answers || {}) }; if (v === null) delete fix.answers[t.dataset.ans]; else fix.answers[t.dataset.ans] = v; if (!Object.keys(fix.answers).length) delete fix.answers; side(ev(shown)); }
+});
+function buildFix(e) {
+  const out = {};
+  if (fix.core && fix.core !== e.chosen) out.core = fix.core;
+  if (fix.faces) out.faces = fix.faces;
+  if (fix.answers) out.answers = Object.entries(fix.answers).map(([name, value]) => ({ name, value, note: "corrected during the live run" }));
+  if (e.step === "openings" && (fix.removed || fix.added)) {
+    const counts = {}; for (const o of e.openings) counts[o.wall + "|" + o.lift] = o.count;
+    const doors = e.view.doors, notes = {};
+    for (const i of fix.removed || []) { const k = doors[i].wall + "|" + doors[i].lift; counts[k] = (counts[k] || 1) - 1; notes[k] = "door drawn on the elevation is not an opening"; }
+    for (const a of fix.added || []) { const k = a.wall + "|" + a.lift; counts[k] = (counts[k] || 0) + 1; notes[k] = "door missing from the elevation, added by the operator"; }
+    out.openings = Object.entries(counts).map(([k, count]) => { const [wall, lift] = k.split("|"); return { wall, lift, count, ...(notes[k] ? { operator: notes[k] } : {}) }; });
+  }
+  return out;
+}
+const stg = $("stage");
+stg.addEventListener("pointerdown", (evt) => {
+  const e = ev(shown); if (!e) return;
+  if (tool === "measure") { const q = pt(evt); pts = pts.length >= 2 ? [q] : [...pts, q]; render();
+    const v = views(e)[viewIx]; $("mout").textContent = pts.length === 2 ? `${Math.round(Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) * v.mm_per_px)} mm (at the sheet's stated scale)` : "Now click the other end."; }
+  if (tool === "door") { const q = pt(evt); drag = { x0: q.x, y0: q.y, x1: q.x, y1: q.y }; stg.setPointerCapture(evt.pointerId); }
+});
+stg.addEventListener("pointermove", (evt) => { if (drag) { const q = pt(evt); drag.x1 = q.x; drag.y1 = q.y; stage(ev(shown)); } });
+stg.addEventListener("pointerup", () => {
+  if (!drag) return; const b = drag; drag = null; const e = ev(shown), v = e.view;
+  const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+  if (x1 - x0 < 8 || y1 - y0 < 8) return render();
+  const wall = v.walls.find((w) => x0 >= w.x && x1 <= w.x + w.w);
+  const lift = liftAt(v, y1, e);
+  if (!wall || !lift) { $("mout").textContent = "Draw it inside one wall's column, near other doors on the same floor."; return render(); }
+  fix.added = [...(fix.added || []), { wall: wall.mark, lift, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }]; render();
+});
+function liftAt(v, ybottom, e) {
+  // floor of a drawn door: the found door whose bottom is nearest (same floor line)
+  const near = [...v.doors].sort((a, b) => Math.abs(a.y + a.h - ybottom) - Math.abs(b.y + b.h - ybottom))[0];
+  return near && Math.abs(near.y + near.h - ybottom) < 40 ? near.lift : null;
+}
+poll();
+}
+</script>
+</body>
+</html>
