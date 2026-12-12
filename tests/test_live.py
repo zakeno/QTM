@@ -70,6 +70,34 @@ def test_server_listens_on_this_computer_only():
     assert '"127.0.0.1"' in inspect.getsource(app.serve)
 
 
+def test_corrections_and_notes_are_kept_for_the_next_run(tmp_path):
+    from qtm.live import Session
+    s = Session(tmp_path / "q.sqlite", tmp_path / "work", ALPHABET, [])
+    s.save_fix("faces", {"faces": {"left": "CW3"}})
+    s.save_fix("cores", {"core": "CORE-1"})
+    s.save_fix("cores", None)                                  # removed again
+    assert Session(tmp_path / "q.sqlite", tmp_path / "work", ALPHABET, []).saved_fixes() == \
+        {"faces": {"faces": {"left": "CW3"}}}
+    s.add_note({"step": "faces", "sheet": "S6.01", "x": 10, "y": 20, "text": "CW3 is a column", "junk": 1})
+    s.close_note(0)
+    n = s.notes()
+    assert n[0]["text"] == "CW3 is a column" and n[0]["open"] is False and "junk" not in n[0]
+    snap = s.snapshot()
+    assert snap["fixes"]["faces"] and snap["notes"][0]["sheet"] == "S6.01"
+
+
+def test_saved_correction_is_used_without_stopping(tmp_path):
+    """With 'stop after each step' off, a correction saved earlier is applied at its step."""
+    from qtm.live import Session
+    s = Session(tmp_path / "q.sqlite", tmp_path / "work", ALPHABET, [])
+    s.save_fix("faces", {"faces": {"left": "CW9"}})
+    s.pause = False
+    s._show = lambda step, payload: {"summary": ""}
+    assert s._checkpoint("faces", None) == {"faces": {"left": "CW9"}}
+    assert s.events[-1]["applied"] is True
+    assert s._checkpoint("cores", None) is None
+
+
 def test_role_guess():
     assert guess_role(Path("Archi.pdf")) == "architectural"
     assert guess_role(Path("SH25553 Casula.pdf")) == "structural"

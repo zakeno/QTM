@@ -48,6 +48,13 @@ th{font-size:12px;color:var(--mute)}td.n{text-align:right;font-variant-numeric:t
 .busy::after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:middle}
 @keyframes s{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.busy::after{animation:none}}
+.turn{background:#111;color:#fff;border-radius:8px;padding:12px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.turn b{color:#ffb39f}
+.stage{cursor:grab}.stage.panning{cursor:grabbing}.stage.pick{cursor:crosshair}
+.zoombar{display:inline-flex;gap:0}.zoombar button{border-radius:0;min-width:48px;font-weight:700}.zoombar button:first-child{border-radius:6px 0 0 6px}.zoombar button:last-child{border-radius:0 6px 6px 0}
+textarea{font:inherit;font-size:16px;width:100%;min-height:80px;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--bg);color:var(--ink)}
+.note{border-left:4px solid var(--acc);padding:6px 10px;margin:6px 0;background:var(--bg)}
+.ok{color:var(--mute)}
 </style>
 </head>
 <body>
@@ -57,7 +64,8 @@ th{font-size:12px;color:var(--mute)}td.n{text-align:right;font-variant-numeric:t
   <div class="figs" id="figs"></div>
 </div></header>
 <div class="wrap">
-  <div class="rail" id="rail"></div>
+  <div id="turn"></div>
+  <div class="rail" id="rail" aria-label="Steps"></div>
   <div id="startbox"></div>
   <main id="main" hidden>
     <div>
@@ -77,29 +85,42 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const f3 = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
 const api = async (path, body) => { const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json(); if (j.error) throw new Error(j.error); return j; };
-let S = null, shown = null, viewIx = 0, tool = "look", zoom = 1, pts = [], drag = null, conv = "to_soffit";
-let fix = {};            // correction being built for the step that is waiting
+let S = null, shown = null, viewIx = 0, tool = "look", zoom = 1, pts = [], drag = null, pan = null, conv = "to_soffit", pin = null;
+const drafts = {};       // correction being edited, per step
 let lastKey = "";
 
 async function poll() {
   try { S = await api("/api/state"); } catch { $("status").textContent = "Lost contact with QTM. Is its window still open?"; return setTimeout(poll, 2000); }
-  const key = JSON.stringify([S.state, S.step, S.events.map((e) => e.step + e.at), S.error]);
+  const key = JSON.stringify([S.state, S.step, S.events.map((e) => e.step + e.at + (e.applied ? 1 : 0)), S.error, S.notes.length, S.fixes]);
   if (key !== lastKey) {
-    const followLatest = !shown || shown === (S.events.at(-2) || {}).step || S.state === "waiting" || S.state === "done";
     lastKey = key;
-    if (followLatest && S.events.length) { const ns = S.events.at(-1).step; if (ns !== shown) { shown = ns; viewIx = 0; fix = {}; pts = []; zoom = ns === "openings" ? 2.25 : 1; } }
-    render();
+    const waitingStep = S.state === "waiting" ? S.step : null;
+    if (waitingStep && shown !== waitingStep) show(waitingStep);
+    else if (!shown && S.events.length) show(S.events.at(-1).step);
+    else render();
   }
   setTimeout(poll, S.state === "running" ? 700 : 1500);
 }
-
+function show(step) { shown = step; viewIx = 0; tool = "look"; pts = []; pin = null; zoom = step === "openings" ? 2.25 : 1.4; render(); requestAnimationFrame(centre); }
+function centre() { const st = $("stage"); st.scrollLeft = (st.scrollWidth - st.clientWidth) / 2; st.scrollTop = (st.scrollHeight - st.clientHeight) / 2; }
 function ev(step) { return S.events.find((e) => e.step === step); }
+function draft(step) {
+  if (!drafts[step]) { const f = JSON.parse(JSON.stringify((S.fixes || {})[step] || {})); if (f.answers) f.answersMap = Object.fromEntries(f.answers.map((a) => [a.name, a.value])); drafts[step] = f; }
+  return drafts[step];
+}
+function editable(step) { return (S.state === "waiting" && S.step === step) || ["done", "error", "idle"].includes(S.state); }
+function waitingHere(step) { return S.state === "waiting" && S.step === step; }
+
 function render() {
-  const st = { idle: "Ready. Choose the drawings and press Start.", running: "Working: " + (S.steps.find((s) => s.id === S.step) || {}).title + "…",
-    waiting: "Waiting for you: check this step, correct it if needed, then continue.", done: "Finished. Answer what's left below; the quantities update.", error: "Stopped on an error." }[S.state];
+  const title = (S.steps.find((s) => s.id === S.step) || {}).title;
+  const st = { idle: "Ready. Choose the drawings and press Start.", running: "Working: " + title + "…",
+    waiting: "Paused after: " + title, done: "Finished.", error: "Stopped on an error." }[S.state];
   $("status").textContent = st; $("status").classList.toggle("busy", S.state === "running");
-  $("rail").innerHTML = S.steps.map((s) => { const e = ev(s.id); const now = S.step === s.id && S.state !== "done";
-    return `<button data-show="${s.id}" class="${e ? "done" : ""} ${now ? "now" : ""} ${shown === s.id ? "on" : ""}" ${e ? "" : "disabled"}>${esc(s.title)}${e ? `<br><span class="hint" style="margin:0;color:inherit">${esc(e.summary || "")}</span>` : ""}</button>`; }).join("");
+  const openNotes = S.notes.filter((n) => n.open).length;
+  $("turn").innerHTML = S.state === "waiting" ? `<div class="turn"><span><b>Your turn.</b> Check the drawing. If QTM got something wrong, correct it on the right, or click it on the drawing. When it's right, press the orange button. You can also write what's wrong in the note box.</span><button class="acc" data-go="1">Continue →</button></div>`
+    : S.state === "done" ? `<div class="turn"><span><b>Done.</b> You can still open any step above, correct it, and press “Save and re-run”. Answer the open questions under the table.${openNotes ? ` You have ${openNotes} open note${openNotes > 1 ? "s" : ""}.` : ""}</span></div>` : "";
+  $("rail").innerHTML = S.steps.map((s, i) => { const e = ev(s.id); const now = S.step === s.id && S.state !== "done"; const fixed = (S.fixes || {})[s.id];
+    return `<button data-show="${s.id}" class="${e ? "done" : ""} ${now ? "now" : ""} ${shown === s.id ? "on" : ""}" ${e ? "" : "disabled"}>${i + 1}. ${esc(s.title)}${fixed ? " · <b>your correction</b>" : ""}${e ? `<br><span class="hint" style="margin:0;color:inherit">${esc(e.summary || "")}</span>` : ""}</button>`; }).join("");
   if (S.state === "idle" || S.state === "error") startBox(); else $("startbox").innerHTML = "";
   if (S.error) $("startbox").insertAdjacentHTML("afterbegin", `<div class="err">${esc(S.error)}</div>`);
   const e = shown && ev(shown);
@@ -109,80 +130,93 @@ function render() {
 }
 
 function startBox() {
-  $("startbox").innerHTML = `<div class="card" style="margin-top:14px"><h2>Drawings</h2>
+  const again = S.events.length > 0;
+  $("startbox").innerHTML = `<div class="card" style="margin-top:14px"><h2>${again ? "Run again" : "Drawings"}</h2>
     ${S.pdfs.length ? S.pdfs.map((p, i) => `<div class="row"><label>${esc(p.name)}</label><select data-role="${i}" aria-label="Kind of drawings">${["structural", "architectural"].map((r) => `<option ${p.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>`).join("") : `<p>No PDFs in the drawings folder.</p>`}
-    <div class="row"><label><input type="checkbox" id="pause" checked style="min-height:auto"> Stop after each step so I can check it</label></div>
+    <div class="row"><label><input type="checkbox" id="pause" checked style="min-height:auto;width:auto"> Stop after each step so I can check it</label></div>
+    <p class="hint">Corrections you've saved are used automatically.</p>
     <button class="acc" id="startbtn" ${S.pdfs.length ? "" : "disabled"}>Start</button></div>`;
 }
 
-const LIFTVIEW = (v) => `${v.lift} · ${v.sheet}`;
 function views(e) {
-  if (e.views) return e.views.map((v) => ({ ...v, label: LIFTVIEW(v) }));
+  if (e.views) return e.views.map((v) => ({ ...v, label: `${v.lift} · ${v.sheet}` }));
   if (e.view) return [{ ...e.view, label: e.view.sheet }];
   return [];
 }
 function tabs(e) {
   const vs = views(e);
   $("tabs").innerHTML = vs.length > 1 ? vs.map((v, i) => `<button data-view="${i}" class="${i === viewIx ? "on" : ""}">${esc(v.label)}</button>`).join("") : "";
-  const canMeasure = vs.length && vs[viewIx] && vs[viewIx].mm_per_px;
-  $("tools").innerHTML = !vs.length ? "" : [["look", "Look"], ...(canMeasure ? [["measure", "Measure a line"]] : []), ...(e.step === "openings" && S.state === "waiting" && S.step === "openings" ? [["door", "Draw a missed door"]] : [])]
-    .map(([t, l]) => `<button data-tool="${t}" class="${tool === t ? "on" : ""}">${l}</button>`).join("") +
-    `<button data-zoom="-1" aria-label="Zoom out">−</button><button data-zoom="1" aria-label="Zoom in">+</button><span id="mout" class="hint"></span>`;
+  const v = vs[viewIx], ed = editable(e.step);
+  const tl = [["look", "Move / select"], ...(v && v.mm_per_px ? [["measure", "Measure a line"]] : []), ...(e.step === "openings" && ed ? [["door", "Draw a missed door"]] : []), ...(vs.length ? [["pin", "Pin a note"]] : [])];
+  $("tools").innerHTML = !vs.length ? "" : tl.map(([t, l]) => `<button data-tool="${t}" class="${tool === t ? "on" : ""}">${l}</button>`).join("") +
+    `<span class="zoombar"><button data-zoom="out" aria-label="Zoom out">− Zoom out</button><button data-zoom="fit">Fit</button><button data-zoom="in" aria-label="Zoom in">+ Zoom in</button></span><span id="mout" class="hint">${{ look: "Drag to move around. Pinch or ⌘ + scroll to zoom.", measure: "Click one end of the line.", door: "Drag a box over the door it missed.", pin: "Click the spot the note is about." }[tool]}</span>`;
 }
 
 function stage(e) {
   const vs = views(e);
   $("stage").hidden = !vs.length; $("textgrid").hidden = e.step !== "values";
   if (e.step === "values") $("textgrid").innerHTML = e.values.filter((v) => v.view).map((v) => `<figure><img src="/img/${v.view.img}" alt="" style="width:100%;display:block"><svg viewBox="0 0 ${v.view.w} ${v.view.h}" style="position:absolute;left:0;top:0;width:100%;aspect-ratio:${v.view.w}/${v.view.h}"><rect x="${v.view.box[0] - 4}" y="${v.view.box[1] - 4}" width="${v.view.box[2] + 8}" height="${v.view.box[3] + 8}" fill="none" stroke="#e8401a" stroke-width="4"/></svg><figcaption><b>${esc(v.name)}</b>: “${esc(v.text)}” on ${esc(v.sheet)} rev ${esc(v.view.rev)}</figcaption></figure>`).join("");
-  if (!vs.length) { $("cap").textContent = e.step === "values" ? "Each written value, cut from the sheet it was read on. The red box is the text matched." : ""; return; }
+  if (!vs.length) { $("cap").textContent = e.step === "values" ? "Each written value, cut from the sheet it was read on. The red box is the text it matched." : ""; return; }
   const v = vs[Math.min(viewIx, vs.length - 1)];
   const img = $("img"); if (img.dataset.k !== v.img) { img.src = "/img/" + v.img; img.dataset.k = v.img; }
   $("canvas").style.width = zoom * 100 + "%";
+  $("stage").className = "stage" + (tool === "look" ? "" : " pick");
   const ov = $("ov"); ov.setAttribute("viewBox", `0 0 ${v.w} ${v.h}`);
+  const d = draft(e.step);
   let s = "";
-  const T = (x, y, t, size = 26, anchor = "middle") => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke" font-family="Arial Narrow, sans-serif">${esc(t)}</text>`;
+  const T = (x, y, t, size = 26, attrs = "") => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke" font-family="Arial Narrow, sans-serif" ${attrs}>${esc(t)}</text>`;
   if (v.outline) s += `<path d="${v.outline.map((r) => "M" + r.map((p) => p.join(",")).join(" L") + "Z").join(" ")}" fill="rgba(232,64,26,.18)" stroke="#e8401a" stroke-width="3" fill-rule="evenodd"/>`;
   if (v.extras) s += v.extras.map((x) => `<rect x="${x.x}" y="${x.y}" width="${x.w}" height="${x.h}" fill="none" stroke="#111" stroke-width="2.5" stroke-dasharray="8 5"/>` + T(x.x + x.w / 2, x.y - 8, x.mm + " mm", 20)).join("");
-  if (v.labels) { const faces = { ...(ev("faces") || {}).faces, ...(fix.faces || {}) }; s += v.labels.map((l) => T(l.x, l.y + 9, faces[l.face] || l.mark)).join(""); }
-  if (v.walls) s += v.walls.map((w) => `<rect x="${w.x}" y="0" width="${w.w}" height="${v.h}" fill="none" stroke="#e8401a" stroke-width="1.5" stroke-dasharray="4 6"/>` + T(w.x + 8, 34, w.mark, 30, "start")).join("");
-  if (v.doors) s += v.doors.map((d, i) => { const off = (fix.removed || []).includes(i);
-    return `<g data-door="${i}" style="cursor:pointer"><rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" fill="${off ? "rgba(0,0,0,.08)" : "rgba(232,64,26,.25)"}" stroke="${off ? "#777" : "#e8401a"}" stroke-width="3" ${off ? 'stroke-dasharray="6 4"' : ""}/>${T(d.x + d.w / 2, d.y + d.h / 2, off ? "removed" : d.wall + " " + d.lift, 16)}</g>`; }).join("");
-  for (const a of fix.added || []) s += `<rect x="${a.box.x}" y="${a.box.y}" width="${a.box.w}" height="${a.box.h}" fill="rgba(17,17,17,.2)" stroke="#111" stroke-width="3"/>` + T(a.box.x + a.box.w / 2, a.box.y + a.box.h / 2, "your door " + a.wall + " " + a.lift, 16);
+  if (v.labels) { const faces = { ...(ev("faces") || {}).faces, ...((draft("faces")).faces || {}) };
+    s += v.labels.map((l) => `<g data-face-pick="${l.face}" style="cursor:pointer"><rect x="${l.x - 44}" y="${l.y - 20}" width="88" height="40" rx="6" fill="rgba(255,255,255,.85)" stroke="#e8401a" stroke-width="2"/>${T(l.x, l.y + 9, faces[l.face] || l.mark)}</g>`).join(""); }
+  if (v.walls) s += v.walls.map((w) => `<rect x="${w.x}" y="0" width="${w.w}" height="${v.h}" fill="none" stroke="#e8401a" stroke-width="1.5" stroke-dasharray="4 6"/><text x="${w.x + 8}" y="34" font-size="30" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke">${esc(w.mark)}</text>`).join("");
+  if (v.doors) s += v.doors.map((dd, i) => { const off = (d.removed || []).includes(i);
+    return `<g data-door="${i}" style="cursor:pointer"><rect x="${dd.x}" y="${dd.y}" width="${dd.w}" height="${dd.h}" fill="${off ? "rgba(0,0,0,.08)" : "rgba(232,64,26,.25)"}" stroke="${off ? "#777" : "#e8401a"}" stroke-width="3" ${off ? 'stroke-dasharray="6 4"' : ""}/>${T(dd.x + dd.w / 2, dd.y + dd.h / 2, off ? "removed" : dd.wall + " " + dd.lift, 16)}</g>`; }).join("");
+  for (const a of d.added || []) s += `<rect x="${a.box.x}" y="${a.box.y}" width="${a.box.w}" height="${a.box.h}" fill="rgba(17,17,17,.2)" stroke="#111" stroke-width="3"/>` + T(a.box.x + a.box.w / 2, a.box.y + a.box.h / 2, "your door " + a.wall + " " + a.lift, 16);
   if (drag) s += `<rect x="${Math.min(drag.x0, drag.x1)}" y="${Math.min(drag.y0, drag.y1)}" width="${Math.abs(drag.x1 - drag.x0)}" height="${Math.abs(drag.y1 - drag.y0)}" fill="rgba(17,17,17,.15)" stroke="#111" stroke-width="3"/>`;
   s += pts.map((q) => `<circle cx="${q.x}" cy="${q.y}" r="7" fill="#e8401a" stroke="#fff" stroke-width="2"/>`).join("");
   if (pts.length === 2) s += `<line x1="${pts[0].x}" y1="${pts[0].y}" x2="${pts[1].x}" y2="${pts[1].y}" stroke="#e8401a" stroke-width="4"/>`;
+  const pins = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.step === e.step && n.sheet === v.sheet && n.x != null);
+  if (pin && pin.sheet === v.sheet) pins.push({ ...pin, i: "new", open: true });
+  s += pins.map((n) => `<g><circle cx="${n.x}" cy="${n.y}" r="14" fill="${n.open ? "#111" : "#999"}" stroke="#fff" stroke-width="3"/><text x="${n.x}" y="${n.y + 6}" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">${n.i === "new" ? "?" : n.i + 1}</text></g>`).join("");
   ov.innerHTML = s;
-  $("cap").textContent = `${v.sheet} rev ${v.rev ?? "?"}${v.title ? ": " + v.title : ""}.` + (v.outline ? " Red: the wall fill QTM measured." : "") + (v.extras && v.extras.length ? " Dashed: pieces past the core." : "") + (v.doors ? " Red boxes: doors QTM found. Click one to remove it." : "");
+  $("cap").textContent = `${v.sheet} rev ${v.rev ?? "?"}${v.title ? ": " + v.title : ""}.` + (v.outline ? " Red: the wall fill QTM measured." : "") + (v.labels ? " Click a wall name to correct it." : "") + (v.extras && v.extras.length ? " Dashed: pieces past the core." : "") + (v.doors ? " Red boxes: the doors QTM found. Click one to remove it." : "");
 }
 
-function waitingHere(e) { return S.state === "waiting" && S.step === e.step; }
+const LBL = { register: "", cores: "", faces: "", values: "", pieces: "", openings: "" };
 function side(e) {
-  const w = waitingHere(e);
+  const ed = editable(e.step), w = waitingHere(e.step), d = draft(e.step), dis = ed ? "" : "disabled";
   let h = `<div class="card ${w ? "ask" : ""}"><h2>${esc(e.title)}</h2><p>${esc(e.summary || "")}</p>`;
-  if (e.step === "register") {
-    h += `<p class="hint">${e.errors.length} drafting problems flagged in the title blocks.</p><div class="scroll" style="max-height:40vh"><table><tr><th>Sheet</th><th>Problem</th></tr>${e.errors.map((x) => `<tr><td>${esc(x.sheet)}</td><td>${esc(x.message)}</td></tr>`).join("")}</table></div>`;
-  }
-  if (e.step === "cores") {
-    h += `<p class="hint">Cores found on the plans. QTM takes the one on the most plans as the lift core.</p>` + e.cores.map((c) =>
-      `<div class="row"><label><input type="radio" name="core" value="${esc(c.id)}" ${((fix.core || e.chosen) === c.id) ? "checked" : ""} ${w ? "" : "disabled"} style="min-height:auto"> ${esc(c.id)}: shaft ${c.shaft_mm[0]} × ${c.shaft_mm[1]} mm, on ${esc(c.plans.join(", "))}</label></div>`).join("");
-  }
-  if (e.step === "faces") {
-    const faces = { ...e.faces, ...(fix.faces || {}) };
-    h += `<p class="hint">Read from the tags beside the walls. Correct a name if it's wrong.</p>` + ["top", "bottom", "left", "right"].map((f) =>
-      `<div class="row"><label>${f} wall${e.disagree[f] ? ` <span class="chip Provisional">plans disagree</span>` : ""}</label><input data-face="${f}" value="${esc(faces[f] || "")}" ${w ? "" : "disabled"} style="width:7em"></div>`).join("");
-  }
+  if (!ed) h += `<p class="hint">QTM is working on another step. You can correct this one when it pauses or finishes.</p>`;
+  if (e.step === "register") h += `<p class="hint">${e.errors.length} drafting problems flagged in the title blocks.</p><div class="scroll" style="max-height:40vh"><table><tr><th>Sheet</th><th>Problem</th></tr>${e.errors.map((x) => `<tr><td>${esc(x.sheet)}</td><td>${esc(x.message)}</td></tr>`).join("")}</table></div>`;
+  if (e.step === "cores") h += `<p><b>Is this the lift core?</b> If not, pick the right one:</p>` + e.cores.map((c) =>
+    `<div class="row"><label><input type="radio" name="core" value="${esc(c.id)}" ${((d.core || e.chosen) === c.id) ? "checked" : ""} ${dis} style="min-height:auto;width:auto"> ${esc(c.id)}: shaft ${c.shaft_mm[0]} × ${c.shaft_mm[1]} mm, on ${esc(c.plans.join(", "))}</label></div>`).join("");
+  if (e.step === "faces") { const faces = { ...e.faces, ...(d.faces || {}) };
+    h += `<p><b>Are the wall names right?</b> Type the correct name.</p>` + ["top", "bottom", "left", "right"].map((f) =>
+      `<div class="row"><label>${f} wall${e.disagree[f] ? ` <span class="chip Provisional">plans disagree</span>` : ""}</label><input data-face="${f}" value="${esc(faces[f] || "")}" ${dis} style="width:7em" aria-label="${f} wall name"></div>`).join(""); }
   if (e.step === "values" || e.step === "pieces") {
     const list = e.step === "values" ? e.values : Object.entries(e.values).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
-    h += `<p class="hint">${w ? "Type a value to correct it. It's saved as your answer." : ""}</p><div class="scroll"><table><tr><th>Value</th><th>Read</th><th>From</th>${w ? "<th>Yours</th>" : ""}</tr>` + list.map((v) =>
-      `<tr><td>${esc(v.name)}<br><span class="hint">${esc(v.note)}</span></td><td class="n">${esc(v.text || (v.unit === "m" && Math.abs(v.value) < 20 ? Math.round(v.value * 1000) + " mm" : v.value))}</td><td>${esc(v.sheet)} <span class="chip ${v.kind === "text" ? "Verified" : "Provisional"}">${esc(v.kind)}</span></td>${w ? `<td><input data-ans="${esc(v.name)}" data-unit="${esc(v.unit)}" value="${esc((fix.answers || {})[v.name] ?? "")}" style="width:6.5em" inputmode="decimal" aria-label="Your value for ${esc(v.name)}"></td>` : ""}</tr>`).join("") + "</table></div>";
+    const am = d.answersMap || {};
+    h += `<p><b>Is any value wrong?</b> Type the right one in “Yours” (mm or m). It becomes your answer.</p><div class="scroll"><table><tr><th>Value</th><th>QTM read</th><th>From</th><th>Yours</th></tr>` + list.map((v) =>
+      `<tr><td>${esc(v.name)}<br><span class="hint">${esc(v.note)}</span></td><td class="n">${esc(v.text || (v.unit === "m" && Math.abs(v.value) < 20 ? Math.round(v.value * 1000) + " mm" : v.value))}</td><td>${esc(v.sheet)} <span class="chip ${v.kind === "text" ? "Verified" : "Provisional"}">${v.kind === "text" ? "written" : v.kind === "vector" ? "scaled" : esc(v.kind)}</span></td><td><input data-ans="${esc(v.name)}" data-unit="${esc(v.unit)}" value="${esc(am[v.name] == null ? "" : (v.unit === "m" && Math.abs(am[v.name]) < 20 ? Math.round(am[v.name] * 1000) : am[v.name]))}" style="width:6.5em" inputmode="decimal" ${dis} aria-label="Your value for ${esc(v.name)}"></td></tr>`).join("") + "</table></div>";
   }
-  if (e.step === "openings") {
-    h += `<p class="hint">Doors per wall and lift. Click a door on the elevation to remove it, or draw one it missed.</p>` + (e.openings || []).map((o) => `<div class="row">${esc(o.wall)} ${esc(o.lift)} × ${o.count}${o.operator ? " (yours)" : ""}</div>`).join("");
-  }
-  if (w) h += `<div class="row" style="margin-top:12px"><button class="acc" id="go">${Object.keys(fix).length ? "Continue with my correction" : "Looks right, continue"}</button></div>`;
+  if (e.step === "openings") h += `<p><b>Are the doors right?</b> Click a door on the drawing to remove it. Use “Draw a missed door” for one it didn't find.</p>` + (e.openings || []).map((o) => `<div class="row">${esc(o.wall)} ${esc(o.lift)} × ${o.count}</div>`).join("") +
+    ((d.removed || []).length || (d.added || []).length ? `<p><b>Your changes:</b> ${(d.removed || []).length} removed, ${(d.added || []).length} added.</p>` : "");
+  // notes
+  const mine = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.step === e.step);
+  h += `<h3 style="margin:14px 0 4px">Tell QTM what's wrong</h3><p class="hint">Write it in your own words. It's kept with this step${pin ? ", at the pinned spot" : ""} and listed as open until it's fixed. Use “Pin a note” to mark a spot on the drawing.</p>
+    <textarea id="notetext" placeholder="For example: CW2 tail should stop at L1, not GF"></textarea><div class="row"><button id="savenote">Save note</button>${pin ? `<span class="hint">Pinned on ${esc(pin.sheet)}</span>` : ""}</div>` +
+    mine.map((n) => `<div class="note ${n.open ? "" : "ok"}"><b>${n.i + 1}.</b> ${esc(n.text)} <span class="hint">${esc(n.at)}${n.sheet ? " · " + esc(n.sheet) : ""}</span> ${n.open ? `<button data-closenote="${n.i}">Mark fixed</button>` : "(fixed)"}</div>`).join("");
+  if (e.step !== "register" && e.step !== "quantities") {
+    if (w) h += `<div class="row" style="margin-top:12px"><button class="acc" id="go">${hasFix(e) ? "Continue with my correction" : "Looks right, continue"}</button></div>`;
+    else if (ed && S.events.length) h += `<div class="row" style="margin-top:12px"><button class="acc" id="saverun">Save my correction and re-run</button>${(S.fixes || {})[e.step] ? `<button id="clearfix">Remove my correction</button>` : ""}</div>`;
+  } else if (w) h += `<div class="row" style="margin-top:12px"><button class="acc" id="go">Continue</button></div>`;
   h += "</div>";
+  const keep = $("notetext") ? $("notetext").value : "";
   $("side").innerHTML = h;
+  if (keep) $("notetext").value = keep;
 }
+function hasFix(e) { const f = buildFix(e); return Object.keys(f).length > 0; }
 
 function results() {
   const q = ev("quantities");
@@ -191,7 +225,9 @@ function results() {
   const c = q.conventions[conv];
   $("figs").innerHTML = ["Verified", "Provisional", "Unresolved"].map((s) => `<div><div class="fig">${f3(c.totals[s] || 0)} m³</div><div class="figl">${s}${s === "Verified" ? " total" : ""}</div></div>`).join("");
   const lifts = [...new Set(c.rows.map((r) => r.lift))];
-  $("results").innerHTML = `<div class="row"><h2 style="flex:1">Concrete by wall and lift</h2><button data-conv="to_soffit" class="${conv === "to_soffit" ? "on" : ""}">To slab soffit</button><button data-conv="full_height" class="${conv === "full_height" ? "on" : ""}">Full height</button></div>
+  const open = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.open);
+  $("results").innerHTML = `${open.length ? `<h2>Your open notes</h2>${open.map((n) => `<div class="note"><b>${n.i + 1}.</b> ${esc(n.text)} <span class="hint">${esc(n.step)}${n.sheet ? " · " + esc(n.sheet) : ""} · ${esc(n.at)}</span> <button data-closenote="${n.i}">Mark fixed</button></div>`).join("")}` : ""}
+    <div class="row"><h2 style="flex:1">Concrete by wall and lift</h2><button data-conv="to_soffit" class="${conv === "to_soffit" ? "on" : ""}">To slab soffit</button><button data-conv="full_height" class="${conv === "full_height" ? "on" : ""}">Full height</button></div>
     <div class="scroll"><table><tr><th>Wall</th><th>Lift</th><th>Height m</th><th>Gross m³</th><th>Doors m³</th><th>Net m³</th><th>Status</th><th>Grade</th></tr>${lifts.flatMap((l) => c.rows.filter((r) => r.lift === l)).map((r) =>
       `<tr><td>${esc(r.wall)}</td><td>${esc(r.lift)}</td><td class="n">${f3(r.height)}</td><td class="n">${f3(r.gross)}</td><td class="n">${r.openings ? "−" + f3(r.openings) : ""}</td><td class="n"><b>${f3(r.net)}</b></td><td><span class="chip ${esc(r.status)}">${esc(r.status)}</span> ${esc(r.issues.join(", "))}</td><td>${esc(r.grade)} <span class="chip ${esc(r.grade_status)}">${esc(r.grade_status)}</span></td></tr>`).join("")}</table></div>
     <h2 style="margin-top:20px">What QTM still needs from you</h2>
@@ -202,67 +238,85 @@ function results() {
 }
 
 function toInternal(unit, typed) { const x = parseFloat(String(typed).replace(/,/g, "")); if (!isFinite(x)) return null; return unit === "m" && Math.abs(x) >= 20 && Math.abs(x) < 20000 ? x / 1000 : x; }
-function pt(evt) { const r = $("ov").getBoundingClientRect(), v = views(ev(shown))[viewIx]; return { x: (evt.clientX - r.left) * v.w / r.width, y: (evt.clientY - r.top) * v.h / r.height }; }
-
-document.addEventListener("click", async (evt) => {
-  const t = evt.target.closest("button,[data-door]"); if (!t) return;
-  const d = t.dataset;
-  if (d.show) { shown = d.show; viewIx = 0; zoom = d.show === "openings" ? 2.25 : 1; tool = "look"; pts = []; render(); }
-  if (d.view) { viewIx = +d.view; pts = []; render(); }
-  if (d.tool) { tool = d.tool; pts = []; render(); $("mout").textContent = tool === "measure" ? "Click one end of the line." : tool === "door" ? "Drag a box over the missed door." : ""; }
-  if (d.zoom) { zoom = Math.max(1, Math.min(4, zoom * (d.zoom > 0 ? 1.5 : 1 / 1.5))); render(); }
-  if (d.conv) { conv = d.conv; results(); }
-  if (d.door !== undefined && tool === "look" && waitingHere(ev(shown))) { const i = +d.door; fix.removed = (fix.removed || []).includes(i) ? fix.removed.filter((x) => x !== i) : [...(fix.removed || []), i]; if (!fix.removed.length) delete fix.removed; render(); }
-  if (t.id === "startbtn") { await api("/api/start", { pause: $("pause").checked, pdfs: S.pdfs }); shown = null; }
-  if (t.id === "go") { t.disabled = true; await api("/api/continue", { fix: buildFix(ev(shown)) }); fix = {}; }
-  if (d.qsave) { const name = d.qsave, inp = document.querySelector(`[data-qans="${CSS.escape(name)}"]`), v = toInternal(inp.dataset.unit, inp.value);
-    if (v === null) return alertBox("Type a number first.");
-    t.disabled = true; t.classList.add("busy"); try { await api("/api/answer", { name, value: v, note: document.querySelector(`[data-qnote="${CSS.escape(name)}"]`).value }); } catch (e) { alertBox(e.message); } }
-});
-function alertBox(m) { $("status").textContent = m; }
-document.addEventListener("change", (evt) => {
-  const t = evt.target;
-  if (t.dataset.role !== undefined) S.pdfs[+t.dataset.role].role = t.value;
-  if (t.name === "core") fix.core = t.value;
-  if (t.dataset.face) { fix.faces = { ...(fix.faces || {}), [t.dataset.face]: t.value.trim().toUpperCase() }; render(); }
-  if (t.dataset.ans) { const v = toInternal(t.dataset.unit, t.value); fix.answers = { ...(fix.answers || {}) }; if (v === null) delete fix.answers[t.dataset.ans]; else fix.answers[t.dataset.ans] = v; if (!Object.keys(fix.answers).length) delete fix.answers; side(ev(shown)); }
-});
+function cur() { return views(ev(shown))[viewIx]; }
+function pt(evt) { const r = $("ov").getBoundingClientRect(), v = cur(); return { x: (evt.clientX - r.left) * v.w / r.width, y: (evt.clientY - r.top) * v.h / r.height }; }
+function setZoom(z, cx, cy) {
+  const st = $("stage"), r = st.getBoundingClientRect(); cx = cx ?? r.left + r.width / 2; cy = cy ?? r.top + r.height / 2;
+  const fx = (st.scrollLeft + cx - r.left) / st.scrollWidth, fy = (st.scrollTop + cy - r.top) / st.scrollHeight;
+  zoom = Math.max(1, Math.min(8, z)); $("canvas").style.width = zoom * 100 + "%";
+  st.scrollLeft = fx * st.scrollWidth - (cx - r.left); st.scrollTop = fy * st.scrollHeight - (cy - r.top);
+}
 function buildFix(e) {
-  const out = {};
-  if (fix.core && fix.core !== e.chosen) out.core = fix.core;
-  if (fix.faces) out.faces = fix.faces;
-  if (fix.answers) out.answers = Object.entries(fix.answers).map(([name, value]) => ({ name, value, note: "corrected during the live run" }));
-  if (e.step === "openings" && (fix.removed || fix.added)) {
+  const d = draft(e.step), out = {};
+  if (d.core && d.core !== e.chosen) out.core = d.core;
+  if (d.faces && Object.entries(d.faces).some(([f, m]) => m && m !== e.faces[f])) out.faces = d.faces;
+  if (d.answersMap && Object.keys(d.answersMap).length) out.answers = Object.entries(d.answersMap).map(([name, value]) => ({ name, value, note: "corrected in the live app" }));
+  if (e.step === "openings" && ((d.removed || []).length || (d.added || []).length)) {
     const counts = {}; for (const o of e.openings) counts[o.wall + "|" + o.lift] = o.count;
     const doors = e.view.doors, notes = {};
-    for (const i of fix.removed || []) { const k = doors[i].wall + "|" + doors[i].lift; counts[k] = (counts[k] || 1) - 1; notes[k] = "door drawn on the elevation is not an opening"; }
-    for (const a of fix.added || []) { const k = a.wall + "|" + a.lift; counts[k] = (counts[k] || 0) + 1; notes[k] = "door missing from the elevation, added by the operator"; }
+    for (const i of d.removed || []) { const k = doors[i].wall + "|" + doors[i].lift; counts[k] = (counts[k] || 1) - 1; notes[k] = "door drawn on the elevation is not an opening"; }
+    for (const a of d.added || []) { const k = a.wall + "|" + a.lift; counts[k] = (counts[k] || 0) + 1; notes[k] = "door missing from the elevation, added by the operator"; }
     out.openings = Object.entries(counts).map(([k, count]) => { const [wall, lift] = k.split("|"); return { wall, lift, count, ...(notes[k] ? { operator: notes[k] } : {}) }; });
+    out.removed = d.removed || []; out.added = d.added || [];
   }
   return out;
 }
+
+document.addEventListener("click", async (evt) => {
+  const t = evt.target.closest("button,[data-door],[data-face-pick]"); if (!t) return;
+  const d = t.dataset;
+  try {
+    if (d.show) show(d.show);
+    if (d.view) { viewIx = +d.view; pts = []; render(); }
+    if (d.tool) { tool = d.tool; pts = []; render(); }
+    if (d.zoom) d.zoom === "fit" ? setZoom(1) : setZoom(zoom * (d.zoom === "in" ? 1.5 : 1 / 1.5));
+    if (d.conv) { conv = d.conv; results(); }
+    if (d.facePick) { const inp = document.querySelector(`[data-face="${d.facePick}"]`); if (inp && !inp.disabled) { inp.focus(); inp.select(); } }
+    if (d.door !== undefined && tool === "look" && editable("openings")) { const dr = draft("openings"), i = +d.door; dr.removed = (dr.removed || []).includes(i) ? dr.removed.filter((x) => x !== i) : [...(dr.removed || []), i]; render(); }
+    if (t.id === "startbtn") { await api("/api/start", { pause: $("pause").checked, pdfs: S.pdfs }); shown = null; for (const k in drafts) delete drafts[k]; }
+    if (t.id === "go" || d.go) { t.disabled = true; await api("/api/continue", { fix: buildFix(ev(shown)) }); delete drafts[shown]; }
+    if (t.id === "saverun") { t.disabled = true; await api("/api/fix", { step: shown, fix: buildFix(ev(shown)) }); delete drafts[shown]; await api("/api/start", { pause: false, pdfs: S.pdfs }); $("status").textContent = "Re-running with your corrections…"; }
+    if (t.id === "clearfix") { await api("/api/fix", { step: shown, fix: null }); delete drafts[shown]; render(); }
+    if (t.id === "savenote") { const text = $("notetext").value.trim(); if (!text) return; const v = cur();
+      await api("/api/note", { step: shown, text, sheet: pin ? pin.sheet : v && v.sheet, x: pin ? pin.x : null, y: pin ? pin.y : null }); $("notetext").value = ""; pin = null; lastKey = ""; }
+    if (d.closenote) { await api("/api/note/close", { i: +d.closenote }); lastKey = ""; }
+    if (d.qsave) { const name = d.qsave, inp = document.querySelector(`[data-qans="${CSS.escape(name)}"]`), v = toInternal(inp.dataset.unit, inp.value);
+      if (v === null) return ($("status").textContent = "Type a number first.");
+      t.disabled = true; t.classList.add("busy"); await api("/api/answer", { name, value: v, note: document.querySelector(`[data-qnote="${CSS.escape(name)}"]`).value }); }
+  } catch (e) { $("status").textContent = "Problem: " + e.message; }
+});
+document.addEventListener("change", (evt) => {
+  const t = evt.target;
+  if (t.dataset.role !== undefined) S.pdfs[+t.dataset.role].role = t.value;
+  if (t.name === "core") { draft("cores").core = t.value; side(ev(shown)); }
+  if (t.dataset.face) { const d = draft("faces"); d.faces = { ...(d.faces || {}), [t.dataset.face]: t.value.trim().toUpperCase() }; render(); }
+  if (t.dataset.ans) { const d = draft(shown), v = toInternal(t.dataset.unit, t.value); d.answersMap = { ...(d.answersMap || {}) }; if (v === null) delete d.answersMap[t.dataset.ans]; else d.answersMap[t.dataset.ans] = v; side(ev(shown)); }
+});
 const stg = $("stage");
+stg.addEventListener("wheel", (evt) => { if (!evt.ctrlKey && !evt.metaKey) return; evt.preventDefault(); setZoom(zoom * Math.exp(-evt.deltaY * 0.003), evt.clientX, evt.clientY); }, { passive: false });
 stg.addEventListener("pointerdown", (evt) => {
-  const e = ev(shown); if (!e) return;
-  if (tool === "measure") { const q = pt(evt); pts = pts.length >= 2 ? [q] : [...pts, q]; render();
-    const v = views(e)[viewIx]; $("mout").textContent = pts.length === 2 ? `${Math.round(Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) * v.mm_per_px)} mm (at the sheet's stated scale)` : "Now click the other end."; }
+  const e = ev(shown); if (!e || evt.button > 0) return;
+  if (tool === "look") { if (evt.target.closest("[data-door],[data-face-pick]")) return; pan = { x: evt.clientX, y: evt.clientY, l: stg.scrollLeft, t: stg.scrollTop }; stg.classList.add("panning"); stg.setPointerCapture(evt.pointerId); return; }
+  if (tool === "measure") { const q = pt(evt); pts = pts.length >= 2 ? [q] : [...pts, q]; stage(e);
+    $("mout").textContent = pts.length === 2 ? `${Math.round(Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) * cur().mm_per_px)} mm (at the sheet's stated scale)` : "Now click the other end."; }
+  if (tool === "pin") { const q = pt(evt); pin = { sheet: cur().sheet, x: q.x, y: q.y }; tool = "look"; render(); $("notetext").focus(); }
   if (tool === "door") { const q = pt(evt); drag = { x0: q.x, y0: q.y, x1: q.x, y1: q.y }; stg.setPointerCapture(evt.pointerId); }
 });
-stg.addEventListener("pointermove", (evt) => { if (drag) { const q = pt(evt); drag.x1 = q.x; drag.y1 = q.y; stage(ev(shown)); } });
+stg.addEventListener("pointermove", (evt) => {
+  if (pan) { stg.scrollLeft = pan.l - (evt.clientX - pan.x); stg.scrollTop = pan.t - (evt.clientY - pan.y); }
+  if (drag) { const q = pt(evt); drag.x1 = q.x; drag.y1 = q.y; stage(ev(shown)); }
+});
 stg.addEventListener("pointerup", () => {
+  if (pan) { pan = null; stg.classList.remove("panning"); return; }
   if (!drag) return; const b = drag; drag = null; const e = ev(shown), v = e.view;
   const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
   if (x1 - x0 < 8 || y1 - y0 < 8) return render();
   const wall = v.walls.find((w) => x0 >= w.x && x1 <= w.x + w.w);
-  const lift = liftAt(v, y1, e);
-  if (!wall || !lift) { $("mout").textContent = "Draw it inside one wall's column, near other doors on the same floor."; return render(); }
-  fix.added = [...(fix.added || []), { wall: wall.mark, lift, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }]; render();
+  const near = [...v.doors].sort((a, c) => Math.abs(a.y + a.h - y1) - Math.abs(c.y + c.h - y1))[0];
+  const lift = near && Math.abs(near.y + near.h - y1) < 40 ? near.lift : null;
+  if (!wall || !lift) { $("mout").textContent = "Draw it inside one wall's column, on the same floor line as other doors."; return render(); }
+  const d = draft("openings"); d.added = [...(d.added || []), { wall: wall.mark, lift, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }]; render();
 });
-function liftAt(v, ybottom, e) {
-  // floor of a drawn door: the found door whose bottom is nearest (same floor line)
-  const near = [...v.doors].sort((a, b) => Math.abs(a.y + a.h - ybottom) - Math.abs(b.y + b.h - ybottom))[0];
-  return near && Math.abs(near.y + near.h - ybottom) < 40 ? near.lift : null;
-}
 poll();
 }
 </script>

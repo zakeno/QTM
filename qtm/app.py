@@ -57,6 +57,12 @@ def make_handler(session: Session):
                     return self._json({"ok": True})
                 if self.path == "/api/answer":
                     return self._json(session.answer(body["name"], float(body["value"]), body.get("note", "")))
+                if self.path == "/api/fix":
+                    return self._json({"ok": True, "fixes": session.save_fix(body["step"], body.get("fix"))})
+                if self.path == "/api/note":
+                    return self._json(session.add_note(body))
+                if self.path == "/api/note/close":
+                    return self._json(session.close_note(int(body["i"])))
                 if self.path == "/api/openings":
                     return self._json(session.set_openings(body["openings"]))
             except Exception as e:           # report it on the page

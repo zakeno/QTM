@@ -97,7 +97,8 @@ class Session:
         with self._lock:
             return {"state": self.state, "step": self.step, "pause": self.pause, "error": self.error,
                     "steps": [{"id": s, "title": STEP_TITLES[s]} for s in STEPS],
-                    "events": self.events, "pdfs": self.pdfs}
+                    "events": self.events, "pdfs": self.pdfs, "fixes": self.saved_fixes(),
+                    "notes": self.notes()}
 
     def _event(self, step: str, **data):
         with self._lock:
@@ -115,19 +116,75 @@ class Session:
         self._fix = fix or None
         self._go.set()
 
+    # Corrections are kept per step in work/fixes.json, so a later run (or a re-run after
+    # correcting a step that has already passed) uses them without asking again.
+    @property
+    def _fixes_path(self) -> Path:
+        return self.work_dir / "fixes.json"
+
+    def saved_fixes(self) -> dict:
+        try:
+            return json.loads(self._fixes_path.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def save_fix(self, step: str, fix: dict | None) -> dict:
+        fixes = self.saved_fixes()
+        if fix:
+            fixes[step] = fix
+        else:
+            fixes.pop(step, None)
+        self._fixes_path.write_text(json.dumps(fixes, indent=1))
+        return fixes
+
     def _checkpoint(self, step: str, payload) -> dict | None:
         self.step = step
         self._event(step, **self._show(step, payload))
-        if not self.pause:
-            return None
-        self.state = "waiting"
-        self._go.clear()
-        self._go.wait()
-        self.state = "running"
-        fix, self._fix = self._fix, None
+        fix = self.saved_fixes().get(step)
+        if self.pause:
+            self.state = "waiting"
+            self._go.clear()
+            self._go.wait()
+            self.state = "running"
+            given, self._fix = self._fix, None
+            if given is not None:                    # what the operator sent with "continue"
+                fix = given or None
+                self.save_fix(step, fix)
+        fix = json.loads(json.dumps(fix)) if fix else None
         if fix and fix.get("answers"):              # value corrections: recorded once the trial file exists
             self.pending += fix.pop("answers")
+        if fix:
+            with self._lock:
+                for e in self.events:
+                    if e["step"] == step:
+                        e["applied"] = True
         return fix
+
+    # ---------- the operator's notes ----------
+    @property
+    def _notes_path(self) -> Path:
+        return self.work_dir / "operator_notes.json"
+
+    def notes(self) -> list[dict]:
+        try:
+            return json.loads(self._notes_path.read_text())
+        except (OSError, ValueError):
+            return []
+
+    def add_note(self, note: dict) -> dict:
+        """What the operator says is wrong, in their words, kept with the step, sheet and spot.
+        QTM does not act on the text by itself: it is listed as an open item until resolved."""
+        notes = self.notes()
+        notes.append({**{k: note.get(k) for k in ("step", "sheet", "x", "y", "text")},
+                      "at": time.strftime("%Y-%m-%d %H:%M"), "open": True})
+        self._notes_path.write_text(json.dumps(notes, indent=1))
+        return {"ok": True, "notes": notes}
+
+    def close_note(self, i: int) -> dict:
+        notes = self.notes()
+        notes[i]["open"] = False
+        self._notes_path.write_text(json.dumps(notes, indent=1))
+        return {"ok": True, "notes": notes}
 
     def _run(self):
         from .autotrial import generate, write
