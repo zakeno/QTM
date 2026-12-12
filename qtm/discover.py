@@ -110,6 +110,7 @@ class FoundCore:
     mm_per_pt: float
     seed_pt: tuple[float, float]
     bounds_pt: tuple[float, float, float, float]
+    outline_pt: list | None = None           # rings of the wall fill (outside first), for showing it
 
     @property
     def inner_mm(self):
@@ -152,7 +153,8 @@ def find_cores_on_sheet(con: sqlite3.Connection, plan: PlanLevel, docs: dict) ->
                 continue
             c = hole.centroid
             out.append(FoundCore(plan.sheet, plan.short, plan.lift, (c.x * k, c.y * k), cm, k,
-                                 (seed.x, seed.y), g.bounds))
+                                 (seed.x, seed.y), g.bounds,
+                                 [list(g.exterior.coords)] + [list(r.coords) for r in g.interiors]))
     return out
 
 

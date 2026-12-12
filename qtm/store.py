@@ -131,11 +131,13 @@ def _now() -> str:
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
-    con = sqlite3.connect(str(path))
+    # timeout: the live app reads and writes from more than one thread
+    con = sqlite3.connect(str(path), timeout=15)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
     con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+    con.commit()       # don't hold a write lock for as long as the connection lives
     return con
 
 

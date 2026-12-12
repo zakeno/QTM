@@ -7,6 +7,8 @@ dependencies = ["pymupdf>=1.24", "shapely>=2.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# learning the letter shapes of a new consultant's stroke text (needs the tesseract program too)
+learn = ["pillow>=10", "pytesseract>=0.3"]
 
 [project.scripts]
 qtm = "qtm.cli:main"
@@ -16,7 +18,10 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["qtm"]
+packages = ["qtm", "qtm.quantities"]
+
+[tool.setuptools.package-data]
+qtm = ["live_page.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

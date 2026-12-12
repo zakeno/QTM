@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QTM live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3ece8);--mute:light-dark(#5d5d5d,#b3a8a2);--line:light-dark(#e3e3e3,#3a2f2a);--acc:light-dark(#e8401a,#ff6a45);--panel:light-dark(#f6f6f6,#1c1512)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Helvetica Neue",Arial,system-ui,sans-serif}
+h1,h2,.fig{font-family:"Arial Narrow","Helvetica Neue Condensed",sans-serif;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(30px,4vw,44px)}h2{font-size:26px;margin:0 0 8px}
+.wrap{max-width:1500px;margin:0 auto;padding:0 16px}
+header{background:var(--acc);color:#fff;padding:16px 0}
+header p{margin:4px 0 0}
+.figs{display:flex;flex-wrap:wrap;gap:8px 30px;margin-top:10px}.fig{font-size:36px}.figl{font-size:13px;opacity:.9}
+button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:6px 12px}
+button{cursor:pointer}button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.acc{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.rail{display:flex;gap:6px;overflow-x:auto;padding:12px 0;border-bottom:1px solid var(--line)}
+.rail button{flex:none;text-align:left;min-height:52px;font-size:14px}
+.rail .now{border-color:var(--acc);box-shadow:inset 0 0 0 2px var(--acc)}
+.rail .done::before{content:"✓ ";color:var(--acc);font-weight:700}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:22px;padding:16px 0}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}.tabs button{flex:none;min-height:38px;font-size:14px}
+.stage{position:relative;border:1px solid var(--line);background:#fff;overflow:auto;height:calc(100vh - 190px);min-height:420px;touch-action:none}
+.canvas{position:relative;width:100%}.canvas img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
+.canvas svg{position:absolute;inset:0;width:100%;height:100%}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.hint{font-size:14px;color:var(--mute);margin:6px 0}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--panel);margin-bottom:10px}
+.card.ask{border-color:var(--acc);border-width:2px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.row label{flex:1 1 10em}
+.chip{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;border:1.5px solid currentColor;white-space:nowrap}
+.Verified{color:var(--ink)}.Provisional{color:var(--acc)}.Unresolved{background:var(--acc);color:#fff;border-color:var(--acc)}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--mute)}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.textgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.textgrid figure{margin:0;border:1px solid var(--line);background:#fff;position:relative}
+.textgrid figcaption{background:var(--bg);font-size:13px;padding:6px}
+.err{white-space:pre-wrap;background:var(--acc);color:#fff;padding:12px;border-radius:8px}
+.busy::after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:middle}
+@keyframes s{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.busy::after{animation:none}}
+.turn{background:#111;color:#fff;border-radius:8px;padding:12px 16px;margin:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.turn b{color:#ffb39f}
+.stage{cursor:grab}.stage.panning{cursor:grabbing}.stage.pick{cursor:crosshair}
+.zoombar{display:inline-flex;gap:0}.zoombar button{border-radius:0;min-width:48px;font-weight:700}.zoombar button:first-child{border-radius:6px 0 0 6px}.zoombar button:last-child{border-radius:0 6px 6px 0}
+textarea{font:inherit;font-size:16px;width:100%;min-height:80px;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--bg);color:var(--ink)}
+.note{border-left:4px solid var(--acc);padding:6px 10px;margin:6px 0;background:var(--bg)}
+.ok{color:var(--mute)}
+.mcard{border-color:#0a7d5a;border-width:2px}.mcard h2{color:#0a7d5a}
+.big{font-family:"Arial Narrow",sans-serif;font-weight:800;font-size:34px;line-height:1.1}
+.toolsub{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:-2px 0 8px;padding:6px;border:1px dashed #0a7d5a;border-radius:8px}
+.toolsub button{min-height:38px;font-size:14px}
+kbd{font-size:12px;border:1px solid var(--line);border-radius:4px;padding:0 4px;opacity:.8}
+.delta{font-size:13px;opacity:.95}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>QTM live</h1>
+  <p id="status">Ready. Choose the drawings and press Start.</p>
+  <div class="figs" id="figs"></div>
+</div></header>
+<div class="wrap">
+  <div id="turn"></div>
+  <div class="rail" id="rail" aria-label="Steps"></div>
+  <div id="startbox"></div>
+  <main id="main" hidden>
+    <div>
+      <div class="tabs" id="tabs"></div>
+      <div class="tools" id="tools"></div>
+      <div class="toolsub" id="toolsub" hidden></div>
+      <div class="stage" id="stage"><div class="canvas" id="canvas"><img id="img" alt=""><svg id="ov"></svg></div></div>
+      <p class="hint" id="cap"></p>
+      <div class="textgrid" id="textgrid" hidden></div>
+    </div>
+    <div id="side"></div>
+  </main>
+  <section id="results" hidden></section>
+</div>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const f3 = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
+const api = async (path, body) => { const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json(); if (j.error) throw new Error(j.error); return j; };
+let S = null, shown = null, viewIx = 0, tool = "look", zoom = 1, pts = [], drag = null, pan = null, conv = "to_soffit", pin = null;
+let M = null, arcOn = false, snapOn = true, hoverSnap = null, vdrag = null, insp = null, preAnswer = null, lastSaved = null;
+const scales = {};      // image -> the sheet's scale and how it was checked (from QTM)
+const MEASURE = ["line", "polyline", "area", "scale"];
+const drafts = {};       // correction being edited, per step
+let lastKey = "";
+
+async function poll() {
+  try { S = await api("/api/state"); } catch { $("status").textContent = "Lost contact with QTM. Is its window still open?"; return setTimeout(poll, 2000); }
+  const key = JSON.stringify([S.state, S.step, S.events.map((e) => e.step + e.at + (e.applied ? 1 : 0)), S.error, S.notes.length, S.notes.filter((n) => n.open).length, S.fixes, (S.measurements || []).map((m) => m.id + (m.replaced_by || ""))]);
+  if (key !== lastKey) {
+    lastKey = key;
+    const waitingStep = S.state === "waiting" ? S.step : null;
+    if (waitingStep && shown !== waitingStep) show(waitingStep);
+    else if (!shown && S.events.length) show(S.events.at(-1).step);
+    else render();
+  }
+  setTimeout(poll, S.state === "running" ? 700 : 1500);
+}
+function show(step) { shown = step; viewIx = 0; tool = "look"; pts = []; pin = null; M = null; insp = null; render(); requestAnimationFrame(focusView); }
+function focusView() {
+  // zoom in on what QTM found; "Whole sheet" zooms out to the full drawing
+  const v = cur(); if (!v || !v.focus) return;
+  const st = $("stage"), [fx, fy, fw, fh] = v.focus;
+  const z = Math.max(1, Math.min(12, 0.85 * Math.min(v.w / fw, (st.clientHeight / st.clientWidth) * v.w / fh)));
+  zoom = z; $("canvas").style.width = zoom * 100 + "%";
+  const k = $("canvas").getBoundingClientRect().width / v.w;
+  st.scrollLeft = (fx + fw / 2) * k - st.clientWidth / 2; st.scrollTop = (fy + fh / 2) * k - st.clientHeight / 2;
+}
+function ev(step) { return S.events.find((e) => e.step === step); }
+function draft(step) {
+  if (!drafts[step]) { const f = JSON.parse(JSON.stringify((S.fixes || {})[step] || {})); if (f.answers) f.answersMap = Object.fromEntries(f.answers.map((a) => [a.name, a.value])); drafts[step] = f; }
+  return drafts[step];
+}
+function editable(step) { return (S.state === "waiting" && S.step === step) || ["done", "error", "idle"].includes(S.state); }
+function waitingHere(step) { return S.state === "waiting" && S.step === step; }
+
+function render() {
+  const title = (S.steps.find((s) => s.id === S.step) || {}).title;
+  const st = { idle: "Ready. Choose the drawings and press Start.", running: "Working: " + title + "…",
+    waiting: "Paused after: " + title, done: "Finished.", error: "Stopped on an error." }[S.state];
+  $("status").textContent = st; $("status").classList.toggle("busy", S.state === "running");
+  const openNotes = S.notes.filter((n) => n.open).length;
+  $("turn").innerHTML = S.state === "waiting" ? `<div class="turn"><span><b>Your turn.</b> Check the drawing. If QTM got something wrong, correct it on the right, or click it on the drawing. When it's right, press the orange button. You can also write what's wrong in the note box.</span><button class="acc" data-go="1">Continue →</button></div>`
+    : S.state === "done" ? `<div class="turn"><span><b>Done.</b> You can still open any step above, correct it, and press “Save and re-run”. Answer the open questions under the table.${openNotes ? ` You have ${openNotes} open note${openNotes > 1 ? "s" : ""}.` : ""}</span></div>` : "";
+  $("rail").innerHTML = S.steps.map((s, i) => { const e = ev(s.id); const now = S.step === s.id && S.state !== "done"; const fixed = (S.fixes || {})[s.id];
+    return `<button data-show="${s.id}" class="${e ? "done" : ""} ${now ? "now" : ""} ${shown === s.id ? "on" : ""}" ${e ? "" : "disabled"}>${i + 1}. ${esc(s.title)}${fixed ? " · <b>your correction</b>" : ""}${e ? `<br><span class="hint" style="margin:0;color:inherit">${esc(e.summary || "")}</span>` : ""}</button>`; }).join("");
+  if (S.state === "idle" || S.state === "error") startBox(); else $("startbox").innerHTML = "";
+  if (S.error) $("startbox").insertAdjacentHTML("afterbegin", `<div class="err">${esc(S.error)}</div>`);
+  const e = shown && ev(shown);
+  $("main").hidden = !e;
+  if (e) { tabs(e); side(e); stage(e); }
+  results();
+}
+
+function startBox() {
+  const again = S.events.length > 0;
+  $("startbox").innerHTML = `<div class="card" style="margin-top:14px"><h2>${again ? "Run again" : "Drawings"}</h2>
+    ${S.pdfs.length ? S.pdfs.map((p, i) => `<div class="row"><label>${esc(p.name)}</label><select data-role="${i}" aria-label="Kind of drawings">${["structural", "architectural"].map((r) => `<option ${p.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>`).join("") : `<p>No PDFs in the drawings folder.</p>`}
+    <div class="row"><label><input type="checkbox" id="pause" checked style="min-height:auto;width:auto"> Stop after each step so I can check it</label></div>
+    <p class="hint">Corrections you've saved are used automatically.</p>
+    <button class="acc" id="startbtn" ${S.pdfs.length ? "" : "disabled"}>Start</button></div>`;
+}
+
+function views(e) {
+  if (e.views) return e.views.map((v) => ({ ...v, label: `${v.lift} · ${v.sheet}` }));
+  if (e.view) return [{ ...e.view, label: e.view.sheet }];
+  return [];
+}
+function tabs(e) {
+  const vs = views(e);
+  $("tabs").innerHTML = vs.length > 1 ? vs.map((v, i) => `<button data-view="${i}" class="${i === viewIx ? "on" : ""}">${esc(v.label)}</button>`).join("") : "";
+  const v = vs[viewIx], ed = editable(e.step);
+  const tl = [["look", "Move / select"], ...(v && v.zoom ? [["line", "Line"], ["polyline", "Polyline"], ["area", "Area"], ["scale", "Check scale"]] : []), ...(e.step === "openings" && ed ? [["door", "Draw a missed door"]] : []), ...(vs.length ? [["pin", "Pin a note"]] : [])];
+  $("tools").innerHTML = !vs.length ? "" : tl.map(([t, l]) => `<button data-tool="${t}" class="${tool === t ? "on" : ""}">${l}</button>`).join("") +
+    `<span class="zoombar"><button data-zoom="out" aria-label="Zoom out">− Zoom out</button><button data-zoom="fit">Whole sheet</button><button data-zoom="focus">QTM's area</button><button data-zoom="in" aria-label="Zoom in">+ Zoom in</button></span><span id="mout" class="hint">${{ look: "Drag to move around. Pinch or ⌘ + scroll to zoom. Click anything QTM marked to see what it thinks it is.", line: "Click both ends. It snaps to corners (square), middles of lines (triangle) and lines (circle). Hold Shift to keep it straight across or up.", polyline: "Click each point. Turn Arc on for a curve: click a point on the curve, then its end. Double-click or Enter to finish.", area: "Click round the outline. Arc on for curved edges. Click the first point, double-click or Enter to close it.", scale: "Click both ends of a dimension that is written on this sheet.", door: "Drag a box over the door it missed.", pin: "Click the spot the note is about." }[tool]}</span>`;
+  toolsub(v);
+}
+
+function stage(e) {
+  const vs = views(e);
+  $("stage").hidden = !vs.length; $("textgrid").hidden = e.step !== "values";
+  if (e.step === "values") $("textgrid").innerHTML = e.values.filter((v) => v.view).map((v) => `<figure><img src="/img/${v.view.img}" alt="" style="width:100%;display:block"><svg viewBox="0 0 ${v.view.w} ${v.view.h}" style="position:absolute;left:0;top:0;width:100%;aspect-ratio:${v.view.w}/${v.view.h}"><rect x="${v.view.box[0] - 4}" y="${v.view.box[1] - 4}" width="${v.view.box[2] + 8}" height="${v.view.box[3] + 8}" fill="none" stroke="#e8401a" stroke-width="4"/></svg><figcaption><b>${esc(v.name)}</b>: “${esc(v.text)}” on ${esc(v.sheet)} rev ${esc(v.view.rev)}</figcaption></figure>`).join("");
+  if (!vs.length) { $("cap").textContent = e.step === "values" ? "Each written value, cut from the sheet it was read on. The red box is the text it matched." : ""; return; }
+  const v = vs[Math.min(viewIx, vs.length - 1)];
+  const img = $("img"); if (img.dataset.k !== v.img) { img.width = v.w; img.height = v.h; img.style.aspectRatio = `${v.w} / ${v.h}`; img.src = "/img/" + v.img; img.dataset.k = v.img; }
+  $("canvas").style.width = zoom * 100 + "%";
+  $("stage").className = "stage" + (tool === "look" ? "" : " pick");
+  const ov = $("ov"); ov.setAttribute("viewBox", `0 0 ${v.w} ${v.h}`);
+  const d = draft(e.step);
+  let s = "";
+  const T = (x, y, t, size = 26, attrs = "") => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke" font-family="Arial Narrow, sans-serif" ${attrs}>${esc(t)}</text>`;
+  if (v.outline) s += `<path data-outline="1" style="cursor:pointer" d="${v.outline.map((r) => "M" + r.map((p) => p.join(",")).join(" L") + "Z").join(" ")}" fill="rgba(232,64,26,.18)" stroke="#e8401a" stroke-width="3" fill-rule="evenodd"/>`;
+  if (v.others) s += v.others.map((o) => `<path data-core="${esc(o.id)}" style="cursor:pointer" d="${o.outline.map((r) => "M" + r.map((p) => p.join(",")).join(" L") + "Z").join(" ")}" fill="rgba(30,90,200,.15)" stroke="#1e5ac8" stroke-width="4" fill-rule="evenodd"/>` + (o.outline[0] ? `<text x="${o.outline[0][0][0]}" y="${o.outline[0][0][1] - 12}" font-size="40" font-weight="800" fill="#1e5ac8" stroke="#fff" stroke-width="6" paint-order="stroke">${esc(o.id)}</text>` : "")).join("");
+  if (v.extras) s += v.extras.map((x, i) => `<rect data-extra="${i}" style="cursor:pointer" fill="rgba(255,255,255,.01)" x="${x.x}" y="${x.y}" width="${x.w}" height="${x.h}" stroke="#111" stroke-width="2.5" stroke-dasharray="8 5"/>` + T(x.x + x.w / 2, x.y - 8, x.mm + " mm", 20)).join("");
+  if (v.labels) { const faces = { ...(ev("faces") || {}).faces, ...((draft("faces")).faces || {}) };
+    s += v.labels.map((l) => `<g data-face-pick="${l.face}" style="cursor:pointer"><rect x="${l.x - 44}" y="${l.y - 20}" width="88" height="40" rx="6" fill="rgba(255,255,255,.85)" stroke="#e8401a" stroke-width="2"/>${T(l.x, l.y + 9, faces[l.face] || l.mark)}</g>`).join(""); }
+  if (v.walls) s += v.walls.map((w) => `<rect x="${w.x}" y="0" width="${w.w}" height="${v.h}" fill="none" stroke="#e8401a" stroke-width="1.5" stroke-dasharray="4 6"/><text x="${w.x + 8}" y="34" font-size="30" font-weight="800" fill="#e8401a" stroke="#fff" stroke-width="5" paint-order="stroke">${esc(w.mark)}</text>`).join("");
+  if (v.doors) s += v.doors.map((dd, i) => { const off = (d.removed || []).includes(i);
+    return `<g data-door="${i}" style="cursor:pointer"><rect x="${dd.x}" y="${dd.y}" width="${dd.w}" height="${dd.h}" fill="${off ? "rgba(0,0,0,.08)" : "rgba(232,64,26,.25)"}" stroke="${off ? "#777" : "#e8401a"}" stroke-width="3" ${off ? 'stroke-dasharray="6 4"' : ""}/>${T(dd.x + dd.w / 2, dd.y + dd.h / 2, off ? "removed" : dd.wall + " " + dd.lift, 16)}</g>`; }).join("");
+  for (const a of d.added || []) s += `<rect x="${a.box.x}" y="${a.box.y}" width="${a.box.w}" height="${a.box.h}" fill="rgba(17,17,17,.2)" stroke="#111" stroke-width="3"/>` + T(a.box.x + a.box.w / 2, a.box.y + a.box.h / 2, "your door " + a.wall + " " + a.lift, 16);
+  if (drag) s += `<rect x="${Math.min(drag.x0, drag.x1)}" y="${Math.min(drag.y0, drag.y1)}" width="${Math.abs(drag.x1 - drag.x0)}" height="${Math.abs(drag.y1 - drag.y0)}" fill="rgba(17,17,17,.15)" stroke="#111" stroke-width="3"/>`;
+  s += drawMeasurements(v);
+  const pins = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.step === e.step && n.sheet === v.sheet && n.x != null);
+  if (pin && pin.sheet === v.sheet) pins.push({ ...pin, i: "new", open: true });
+  s += pins.map((n) => `<g><circle cx="${n.x}" cy="${n.y}" r="14" fill="${n.open ? "#111" : "#999"}" stroke="#fff" stroke-width="3"/><text x="${n.x}" y="${n.y + 6}" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">${n.i === "new" ? "?" : n.i + 1}</text></g>`).join("");
+  ov.innerHTML = s;
+  $("cap").textContent = `${v.sheet} rev ${v.rev ?? "?"}${v.title ? ": " + v.title : ""}.` + (v.outline ? " Red: the wall fill QTM measured." : "") + (v.others && v.others.length ? " Blue: other cores it found on this sheet." : "") + (v.labels ? " Click a wall name to check or correct it." : "") + (v.outline ? " Click the red shape to see where it came from." : "") + (v.extras && v.extras.length ? " Dashed: pieces past the core; click one to check its length." : "") + (v.doors ? " Red boxes: the doors QTM found. Click one to check it." : "") + ((S.measurements || []).some((m) => m.sheet === v.sheet) ? " Green: your measurements." : "");
+}
+
+// ---------- the operator's own measurements (QTM measures them again in Python when saved) ----------
+const GREEN = "#0a7d5a";
+function arcThrough(a, m, b) {
+  const d = 2 * (a.x * (m.y - b.y) + m.x * (b.y - a.y) + b.x * (a.y - m.y)), chord = Math.hypot(b.x - a.x, b.y - a.y);
+  if (Math.abs(d) < 1e-9 * Math.max(chord, 1) ** 2) return null;
+  const a2 = a.x * a.x + a.y * a.y, m2 = m.x * m.x + m.y * m.y, b2 = b.x * b.x + b.y * b.y;
+  const cx = (a2 * (m.y - b.y) + m2 * (b.y - a.y) + b2 * (a.y - m.y)) / d, cy = (a2 * (b.x - m.x) + m2 * (a.x - b.x) + b2 * (m.x - a.x)) / d;
+  const r = Math.hypot(a.x - cx, a.y - cy), t0 = Math.atan2(a.y - cy, a.x - cx), T = 2 * Math.PI;
+  const ccw = (t) => ((t - t0) % T + T) % T;
+  let sw = ccw(Math.atan2(b.y - cy, b.x - cx)); if (ccw(Math.atan2(m.y - cy, m.x - cx)) > sw) sw -= T;
+  return { cx, cy, r, t0, sw };
+}
+function ringSegs(ring, closed) {
+  const out = []; for (let i = 1; i < ring.length; i++) out.push([ring[i - 1], ring[i]]);
+  if (closed && ring.length > 2) out.push([ring.at(-1), ring[0]]);
+  return out.map(([a, b]) => ({ a, b, arc: b.via ? arcThrough(a, b.via, b) : null }));
+}
+function ringLen(ring, closed) { return ringSegs(ring, closed).reduce((t, s) => t + (s.arc ? s.arc.r * Math.abs(s.arc.sw) : Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)), 0); }
+function ringPts(ring, closed) {
+  const out = ring.length ? [ring[0]] : [];
+  for (const s of ringSegs(ring, closed)) { if (s.arc) { const n = Math.max(2, Math.ceil(Math.abs(s.arc.sw) / 0.02)); for (let k = 1; k < n; k++) { const t = s.arc.t0 + s.arc.sw * k / n; out.push({ x: s.arc.cx + s.arc.r * Math.cos(t), y: s.arc.cy + s.arc.r * Math.sin(t) }); } } out.push(s.b); }
+  return out;
+}
+function ringArea(ring) { const p = ringPts(ring, true); let a = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; a += p[i].x * q.y - q.x * p[i].y; } return Math.abs(a / 2); }
+function mmPerPx(v) { const sc = scales[v.img]; return sc && sc.mm_per_pt ? sc.mm_per_pt / v.zoom : null; }
+function preview(m, v) {
+  const k = mmPerPx(v); if (!k || !m) return null;
+  if (m.kind === "area") { const closed = m.closed;
+    return { area: closed ? (ringArea(m.rings[0]) - m.rings.slice(1).filter((r) => r.length > 2).reduce((t, r) => t + ringArea(r), 0)) * k * k / 1e6 : null,
+             perim: m.rings.reduce((t, r, i) => t + ringLen(r, i === 0 ? closed : true), 0) * k / 1000 }; }
+  return { len: ringLen(m.rings[0], false) * k / 1000 };
+}
+async function loadScale(v) { if (!v || !v.zoom || scales[v.img]) return; scales[v.img] = { loading: true }; try { scales[v.img] = await api("/api/scale", { img: v.img }); } catch (e) { scales[v.img] = { error: e.message }; } render(); }
+function pathOf(ring, closed) { const p = ringPts(ring, closed); return p.length ? "M" + p.map((q) => q.x.toFixed(1) + "," + q.y.toFixed(1)).join(" L") + (closed ? "Z" : "") : ""; }
+function drawMeasurements(v) {
+  let s = "";
+  // what the operator is looking at in the inspector
+  if (insp && insp.sheet === v.sheet && insp.box) { const b = insp.box; s += `<rect x="${b.x - 8}" y="${b.y - 8}" width="${b.w + 16}" height="${b.h + 16}" fill="none" stroke="#111" stroke-width="3" stroke-dasharray="2 6"/>`; }
+  const z = v.zoom || 1, L = (x, y, t) => `<text x="${x}" y="${y}" font-size="15" font-weight="800" fill="${GREEN}" stroke="#fff" stroke-width="5" paint-order="stroke">${esc(t)}</text>`;
+  for (const m of (S.measurements || []).filter((m) => m.sheet === v.sheet && !m.replaced_by && !(M && M.replaces === m.id))) {
+    const rings = [m.points, ...(m.holes || [])].map((r) => r.map((p) => ({ x: p.x * z, y: p.y * z, via: p.via ? { x: p.via.x * z, y: p.via.y * z } : null })));
+    const d = rings.map((r, i) => pathOf(r, m.kind === "area")).join(" ");
+    s += `<path d="${d}" fill="${m.kind === "area" ? "rgba(10,125,90,.12)" : "none"}" fill-rule="evenodd" stroke="${GREEN}" stroke-width="2.5" stroke-dasharray="10 4"/>` +
+      L(rings[0][0].x + 8, rings[0][0].y - 8, `#${m.id} ${m.kind === "area" ? f3(m.area_m2) + " m²" : f3(m.length_m) + " m"}`);
+  }
+  if (M && M.img === v.img) {
+    const d = M.rings.map((r, i) => pathOf(r, M.kind === "area" && (i > 0 ? (i < M.rings.length - 1 || M.closed) : M.closed))).join(" ");
+    s += `<path d="${d}" fill="${M.kind === "area" && M.closed ? "rgba(10,125,90,.2)" : "none"}" fill-rule="evenodd" stroke="${GREEN}" stroke-width="4"/>`;
+    const r = M.rings[M.ring];
+    if (!M.done && r && r.length && hoverSnap && hoverSnap.free) { const last = r.at(-1), to = hoverSnap;
+      s += M.via ? `<path d="${pathOf([last, { ...to, via: M.via }], false)}" fill="none" stroke="${GREEN}" stroke-width="2" stroke-dasharray="6 4"/>`
+                 : `<line x1="${last.x}" y1="${last.y}" x2="${to.x}" y2="${to.y}" stroke="${GREEN}" stroke-width="2" stroke-dasharray="6 4"/>`; }
+    M.rings.forEach((ring, ri) => ring.forEach((p, i) => {
+      s += `<circle data-vtx="${ri},${i}" cx="${p.x}" cy="${p.y}" r="7" fill="${i === 0 && M.kind === "area" ? "#111" : GREEN}" stroke="#fff" stroke-width="2.5" style="cursor:move"/>`;
+      if (p.via) s += `<rect data-via="${ri},${i}" x="${p.via.x - 6}" y="${p.via.y - 6}" width="12" height="12" transform="rotate(45 ${p.via.x} ${p.via.y})" fill="#fff" stroke="${GREEN}" stroke-width="3" style="cursor:move"/>`; }));
+    if (M.via) s += `<rect x="${M.via.x - 6}" y="${M.via.y - 6}" width="12" height="12" transform="rotate(45 ${M.via.x} ${M.via.y})" fill="#fff" stroke="${GREEN}" stroke-width="3"/>`;
+    const pv = preview(M, v), p0 = M.rings[0][0];
+    if (pv && p0) s += L(p0.x + 10, p0.y - 12, pv.len != null ? f3(pv.len) + " m" : pv.area != null ? f3(pv.area) + " m²" : f3(pv.perim) + " m round");
+  }
+  if (hoverSnap && hoverSnap.kind && MEASURE.includes(tool)) { const h = hoverSnap;
+    s += h.kind === "corner" ? `<rect x="${h.x - 8}" y="${h.y - 8}" width="16" height="16" fill="none" stroke="#d000d0" stroke-width="3"/>` : h.kind === "middle" ? `<path d="M${h.x},${h.y - 10} L${h.x + 9},${h.y + 6} L${h.x - 9},${h.y + 6}Z" fill="none" stroke="#d000d0" stroke-width="3"/>` : `<circle cx="${h.x}" cy="${h.y}" r="8" fill="none" stroke="#d000d0" stroke-width="3"/>`; }
+  return s;
+}
+function toolsub(v) {
+  const on = MEASURE.includes(tool) && v && v.zoom; $("toolsub").hidden = !on; if (!on) return;
+  loadScale(v);
+  const sc = scales[v.img] || {}, k = !M ? "" : M.kind;
+  $("toolsub").innerHTML = (tool === "polyline" || tool === "area" ? `<button data-arc="1" class="${arcOn ? "on" : ""}" aria-pressed="${arcOn}">Arc ${arcOn ? "on" : "off"} <kbd>A</kbd></button>` : "") +
+    `<button data-snap="1" class="${snapOn ? "on" : ""}" aria-pressed="${snapOn}">Snap ${snapOn ? "on" : "off"} <kbd>S</kbd></button>` +
+    `<button data-mundo="1" ${M && !M.done ? "" : "disabled"}>Undo point <kbd>⌫</kbd></button>` +
+    (tool === "polyline" || tool === "area" ? `<button data-mfinish="1" ${M && !M.done ? "" : "disabled"}>Finish <kbd>Enter</kbd></button>` : "") +
+    (tool === "area" ? `<button data-mhole="1" ${M && M.closed ? "" : "disabled"}>Add a cut-out</button>` : "") +
+    `<button data-mcancel="1" ${M ? "" : "disabled"}>Clear <kbd>Esc</kbd></button>` +
+    `<span class="hint" style="margin:0 0 0 6px">Scale of ${esc(v.sheet)}: ${sc.loading ? "checking…" : sc.mm_per_pt ? `<span class="chip ${esc(sc.status)}">${esc(sc.status)}</span> ${esc(sc.note)}` : esc(sc.note || sc.error || "")}</span>`;
+}
+async function snapAt(q) {
+  const v = cur(); if (!snapOn || !v) return { ...q, kind: null };
+  const r = 14 * v.w / $("ov").getBoundingClientRect().width;
+  try { const h = await api("/api/snap", { img: v.img, x: q.x, y: q.y, r }); return h.kind ? h : { ...q, kind: null }; } catch { return { ...q, kind: null }; }
+}
+let snapBusy = false, snapNext = null;
+async function hoverAt(q) {
+  if (snapBusy) { snapNext = q; return; }
+  snapBusy = true; const h = await snapAt(q); snapBusy = false;
+  hoverSnap = { ...h, free: true }; stage(ev(shown));
+  if (snapNext) { const n = snapNext; snapNext = null; hoverAt(n); }
+}
+async function addPoint(q, square) {
+  const v = cur(), p = await snapAt(q), pt0 = { x: p.x, y: p.y };
+  const prev = M && !M.done && M.img === v.img ? M.rings[M.ring].at(-1) : null;
+  if (square && prev && !M.via) { if (Math.abs(pt0.x - prev.x) > Math.abs(pt0.y - prev.y)) pt0.y = prev.y; else pt0.x = prev.x; }   // Shift: straight across or straight up
+  if (!M || M.done || M.img !== v.img) { M = { kind: tool === "scale" ? "line" : tool, scale: tool === "scale", img: v.img, sheet: v.sheet, rings: [[]], ring: 0, closed: false, done: false, via: null, replaces: null }; lastSaved = null; }
+  const ring = M.rings[M.ring];
+  if ((tool === "polyline" || tool === "area") && arcOn && ring.length && !M.via) { M.via = pt0; return render(); }
+  // clicking the first point closes an area
+  if (M.kind === "area" && ring.length >= 3 && Math.hypot(pt0.x - ring[0].x, pt0.y - ring[0].y) < 12 * v.w / $("ov").getBoundingClientRect().width) {
+    if (M.via) { ring[0] = { ...ring[0], via: M.via }; M.via = null; } return finish(); }
+  const last = ring.at(-1); if (last && Math.hypot(last.x - pt0.x, last.y - pt0.y) < 0.5) return;   // a double-click's second click
+  ring.push(M.via ? { ...pt0, via: M.via } : pt0); M.via = null;
+  if (M.kind === "line" && ring.length === 2) M.done = true;
+  render();
+}
+function finish() {
+  if (!M || M.done) return; const ring = M.rings[M.ring];
+  if (M.kind === "area") { if (ring.length < 3) return ($("mout").textContent = "An area needs at least 3 points.");
+    if (M.via) { ring[0] = { ...ring[0], via: M.via }; M.via = null; }
+    if (M.ring === 0) M.closed = true; M.done = true; }
+  else { if (ring.length < 2) return; M.done = true; }
+  render();
+}
+function measCard(e, v) {
+  if (!v || !v.zoom || !(MEASURE.includes(tool) || M || lastSaved)) return "";
+  const sc = scales[v.img] || {}, pv = M && preview(M, v);
+  const pv2 = Object.entries((ev("pieces") || {}).values || {}).filter(([, x]) => x).map(([name, x]) => ({ name, ...x }));
+  const lengths = [...((ev("values") || {}).values || []), ...pv2].filter((x) => x.unit === "m" && Math.abs(x.value) < 30);
+  let h = `<div class="card mcard"><h2>${M ? { line: M.scale ? "Check the scale" : "Line", polyline: "Polyline", area: "Area" }[M.kind] : "Measure"}</h2>`;
+  if (!M) h += `<p class="hint">Pick Line, Polyline or Area above and click on the drawing. Points snap to the drawing's corners (square), middles of lines (triangle) and lines (circle). Hold Shift to keep a line straight. Drag a point to move it.</p>`;
+  if (M) {
+    h += pv ? `<div class="big">${pv.len != null ? f3(pv.len) + " m" : pv.area != null ? f3(pv.area) + " m²" : "–"}</div>` +
+      (M.kind === "area" ? `<p class="hint">Perimeter ${f3(pv.perim)} m${M.rings.length > 1 ? `, less ${M.rings.slice(1).filter((r) => r.length > 2).length} cut-out(s)` : ""}. ${M.closed ? "" : "Not closed yet."}</p>` : "") : `<p class="hint">Waiting for the sheet's scale.</p>`;
+    h += `<p class="hint">${M.rings.reduce((t, r) => t + r.length, 0)} points${M.rings.flat().some((p) => p.via) ? ", with arcs" : ""}. Preview only: QTM measures it again from your points when you save, at ${esc(v.sheet)}'s scale (<b>${esc(sc.status || "?")}</b>).</p>`;
+    if (sc.status && sc.status !== "Verified" && !M.scale) h += `<p class="hint"><b>This sheet's scale isn't checked yet.</b> Use “Check scale” on two written dimensions first, or the result stays a guess.</p>`;
+    if (M.done) {
+      if (M.scale) h += `<div class="row"><label>Written dimension on the drawing (mm)</label><input id="mwritten" inputmode="decimal" style="width:7em" aria-label="Written dimension in mm"></div><div class="row"><button class="acc" data-msave="scale">Check the scale with it</button></div>`;
+      else h += `<div class="row"><label>What is it?</label><input id="mlabel" placeholder="e.g. L3 slab edge" style="flex:1 1 12em" aria-label="What you measured"></div>` +
+        (M.kind !== "area" && lengths.length ? `<div class="row"><label>Use it as QTM's value for</label><select id="manswer" aria-label="Use as the value for"><option value="">nothing, just keep it</option>${lengths.map((x) => `<option value="${esc(x.name)}" ${preAnswer === x.name ? "selected" : ""}>${esc(x.name)} (QTM: ${Math.round(x.value * 1000)} mm)</option>`).join("")}</select></div>` : "") +
+        `<div class="row"><label>Why (kept with it)</label><input id="mnote" style="flex:1 1 12em" aria-label="Note"></div><div class="row"><button class="acc" data-msave="1">Save measurement</button></div>`;
+    }
+  }
+  if (lastSaved) h += `<div class="note"><b>Saved.</b> ${esc(lastSaved.text)}</div>`;
+  const mine = (S.measurements || []).filter((m) => m.sheet === v.sheet && !m.replaced_by);
+  if (mine.length) h += `<h3 style="margin:12px 0 4px">Your measurements on ${esc(v.sheet)}</h3>` + mine.map((m) => `<div class="row" style="border-top:1px solid var(--line);padding-top:4px"><span style="flex:1 1 12em"><b>#${m.id}</b> ${esc(m.label || m.kind)}: <b>${m.kind === "area" ? f3(m.area_m2) + " m²" : f3(m.length_m) + " m"}</b>${m.answer_for ? ` → <b>${esc(m.answer_for)}</b>` : ""}<br><span class="hint">${esc(m.at)} · scale ${esc(m.scale_status)}${m.check_written_mm ? " · scale check against " + m.check_written_mm + " mm" : ""}</span></span><button data-medit="${m.id}">Edit</button><button data-mdel="${m.id}">Delete</button></div>`).join("");
+  return h + "</div>";
+}
+async function saveMeasure(kind) {
+  const v = cur(), body = { img: M.img, kind: M.kind, points: M.rings[0], holes: M.rings.slice(1).filter((r) => r.length > 2), step: shown, replaces: M.replaces };
+  if (kind === "scale") { const w = parseFloat(($("mwritten").value || "").replace(/,/g, "")); if (!isFinite(w) || w <= 0) return ($("status").textContent = "Type the written dimension in mm.");
+    body.check_written_mm = w; body.label = "scale check " + w + " mm"; }
+  else { body.label = $("mlabel").value.trim(); body.note = $("mnote").value.trim(); body.answer = $("manswer") ? $("manswer").value : ""; }
+  const r = await api("/api/measure", body);
+  if (!r.ok) { lastSaved = { text: "Not saved: " + r.error }; return; }
+  const m = r.measurement; delete scales[v.img]; if (m.answer_for) forgetDraftAnswer(m.answer_for);
+  lastSaved = { text: r.scale_check ? `Scale check on ${m.sheet}: ${r.scale_check.checks.filter((c) => /^written/.test(c.what || "")).map((c) => (c.ok ? "✓ " : "✗ ") + c.what).join(" · ")}. Your own checks of this sheet: ${r.scale_check.status === "Verified" ? "Verified (two or more agree)" : r.scale_check.status === "Unresolved" ? "they DISAGREE, so nothing can be measured until it's sorted out" : "1 more written dimension needed to verify it yourself"}. ${r.scale_check.problems.join(" ")}`
+    : `#${m.id}: ${m.what}${m.answer_for ? `. Now QTM's value for ${m.answer_for}, saved as your answer, and the quantities were worked out again.` : ""}${m.warning ? " Warning: " + m.warning : ""}` };
+  M = null; preAnswer = null; lastKey = "";
+}
+function forgetDraftAnswer(name) { for (const d of Object.values(drafts)) if (d.answersMap) delete d.answersMap[name]; }
+function editMeasure(id) {
+  const m = (S.measurements || []).find((x) => x.id === id), v = cur(); if (!m || !v || m.sheet !== v.sheet) return;
+  const z = v.zoom; tool = m.check_written_mm ? "scale" : m.kind;
+  M = { kind: m.kind, scale: false, img: v.img, sheet: v.sheet, rings: [m.points, ...(m.holes || [])].map((r) => r.map((p) => ({ x: p.x * z, y: p.y * z, ...(p.via ? { via: { x: p.via.x * z, y: p.via.y * z } } : {}) }))),
+        ring: 0, closed: m.kind === "area", done: true, via: null, replaces: m.id };
+  preAnswer = m.answer_for; render();
+}
+// ---------- what QTM thinks an element is ----------
+function valueInfo(name) { return ((ev("values") || {}).values || []).find((x) => x.name === name) || (((ev("pieces") || {}).values || {})[name] && { name, ...ev("pieces").values[name] }); }
+function srcText(x) { return !x ? "" : x.kind === "text" ? `written “${x.text}” on ${x.sheet}` : x.kind === "vector" ? `scaled from the drawing on ${x.sheet} (not written anywhere QTM could find)` : `${x.kind} on ${x.sheet}`; }
+function inspCard(e, v) {
+  if (!insp || !v || insp.sheet !== v.sheet) return "";
+  const ed = editable(e.step);
+  let h = `<div class="card ask"><h2>What QTM thinks this is</h2>`;
+  const mmOf = (val) => val == null ? "?" : Math.round(val * 1000) + " mm";
+  const yours = (name) => { const a = (draft(shown).answersMap || {})[name]; return a == null ? "" : `<p>Your value: <b>${mmOf(a)}</b> (used when you continue).</p>`; };
+  const retype = (name, unitNote) => `<div class="row"><label>Right value (${unitNote})</label><input data-iretype="${esc(name)}" inputmode="decimal" style="width:7em" aria-label="Right value for ${esc(name)}"><button data-iuse="${esc(name)}">Use my value</button><button data-imeasure="${esc(name)}">Measure it myself</button></div>`;
+  if (insp.type === "core") h += `<p><b>Lift core ${esc(insp.core || "")}</b> on ${esc(v.sheet)} (lift ${esc(v.lift)}).</p><p>QTM found it from the grey wall fill around a shaft of ${v.shaft_mm ? v.shaft_mm.join(" × ") : "?"} mm, measured at the sheet's scale. The red shape is exactly the fill it measured.</p>
+      <p class="hint">Wrong core? ${e.step === "cores" && ed ? "Click the right one (blue) or pick it in the list below." : "Go to step 2 to pick another one."} Wrong shape? Measure it yourself with Line or Area, or write a note.</p>`;
+  if (insp.type === "face") { const faces = { ...(ev("faces") || {}).faces, ...((draft("faces")).faces || {}) };
+    h += `<p><b>${esc(faces[insp.face] || "?")}</b>: the ${esc(insp.face)} wall of the core.</p><p>QTM read this name from the wall tag drawn beside the wall on the plans${(ev("faces") || {}).disagree && ev("faces").disagree[insp.face] ? ", <b>but the plans disagree</b>" : ""}.</p>` +
+      (e.step === "faces" && ed ? `<div class="row"><label>Right name</label><input data-face="${esc(insp.face)}" value="${esc(faces[insp.face] || "")}" style="width:7em" aria-label="Right name"></div>` : `<p class="hint">To rename it, open step 3 “Name the walls”.</p><button data-show="faces">Open step 3</button>`); }
+  if (insp.type === "extra") { const x = insp.x, val = valueInfo(x.name);
+    h += `<p><b>${esc(x.mark || "?")} ${esc(x.part || "piece")}</b> past the core${x.lifts ? `, lifts ${esc(x.lifts.join(", "))}` : ""}.</p><p>QTM measured <b>${x.mm} mm</b> along it on ${esc(v.sheet)}.${x.name ? ` It is the value <b>${esc(x.name)}</b> = ${mmOf(x.value)}, ${esc(srcText({ ...val, ...x, sheet: (val || {}).sheet || v.sheet }))}.` : ""}</p>${x.source ? `<p class="hint">${esc(x.source)}</p>` : ""}` +
+      (x.name ? yours(x.name) + (ed ? retype(x.name, "mm") : "") : ""); }
+  if (insp.type === "door") { const dd = insp.d, off = (draft("openings").removed || []).includes(insp.i), w = valueInfo("door_w"), hh = valueInfo("door_h");
+    h += `<p><b>Door in ${esc(dd.wall)} at ${esc(dd.lift)}</b>${off ? " (you removed it)" : ""}.</p><p>QTM found an X-marked opening box on ${esc(v.sheet)}, ${esc(dd.mm)} mm at the sheet's scale. It deducts it as one opening of door_w × door_h${w ? ` = ${mmOf(w.value)} × ${mmOf(hh && hh.value)}` : ""}.</p>` +
+      (e.step === "openings" && ed ? `<div class="row"><button data-itoggle="${insp.i}">${off ? "Put this door back" : "Not a door: remove it"}</button><button data-imeasure="door_w">Measure its width myself</button></div>` : ""); }
+  return h + `<div class="row"><button data-iclose="1">Close</button></div></div>`;
+}
+function copyNotes() {
+  const open = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.open);
+  const text = "QTM notes for Claude\n" + open.map((n) => `${n.i + 1}. [${n.step}${n.sheet ? ", " + n.sheet : ""}${n.x != null ? ` at ${Math.round(n.x)},${Math.round(n.y)}` : ""}, ${n.at}] ${n.text}`).join("\n");
+  return navigator.clipboard.writeText(text).then(() => true, () => false);
+}
+function side(e) {
+  const ed = editable(e.step), w = waitingHere(e.step), d = draft(e.step), dis = ed ? "" : "disabled";
+  let h = `<div class="card ${w ? "ask" : ""}"><h2>${esc(e.title)}</h2><p>${esc(e.summary || "")}</p>`;
+  if (!ed) h += `<p class="hint">QTM is working on another step. You can correct this one when it pauses or finishes.</p>`;
+  if (e.step === "register") h += `<p class="hint">${e.errors.length} drafting problems flagged in the title blocks.</p><div class="scroll" style="max-height:40vh"><table><tr><th>Sheet</th><th>Problem</th></tr>${e.errors.map((x) => `<tr><td>${esc(x.sheet)}</td><td>${esc(x.message)}</td></tr>`).join("")}</table></div>`;
+  if (e.step === "cores") h += `<p><b>Is this the lift core?</b> If not, click the right one on the drawing (blue) or pick it here:</p>` + e.cores.map((c) =>
+    `<div class="row"><label><input type="radio" name="core" value="${esc(c.id)}" ${((d.core || e.chosen) === c.id) ? "checked" : ""} ${dis} style="min-height:auto;width:auto"> ${esc(c.id)}: shaft ${c.shaft_mm[0]} × ${c.shaft_mm[1]} mm, on ${esc(c.plans.join(", "))}</label></div>`).join("");
+  if (e.step === "faces") { const faces = { ...e.faces, ...(d.faces || {}) };
+    h += `<p><b>Are the wall names right?</b> Type the correct name.</p>` + ["top", "bottom", "left", "right"].map((f) =>
+      `<div class="row"><label>${f} wall${e.disagree[f] ? ` <span class="chip Provisional">plans disagree</span>` : ""}</label><input data-face="${f}" value="${esc(faces[f] || "")}" ${dis} style="width:7em" aria-label="${f} wall name"></div>`).join(""); }
+  if (e.step === "values" || e.step === "pieces") {
+    const list = e.step === "values" ? e.values : Object.entries(e.values).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
+    const am = d.answersMap || {};
+    h += `<p><b>Is any value wrong?</b> Type the right one in “Yours” (mm or m). It becomes your answer.</p><div class="scroll"><table><tr><th>Value</th><th>QTM read</th><th>From</th><th>Yours</th></tr>` + list.map((v) =>
+      `<tr><td>${esc(v.name)}<br><span class="hint">${esc(v.note)}</span></td><td class="n">${esc(v.text || (v.unit === "m" && Math.abs(v.value) < 20 ? Math.round(v.value * 1000) + " mm" : v.value))}</td><td>${esc(v.sheet)} <span class="chip ${v.kind === "text" ? "Verified" : "Provisional"}">${v.kind === "text" ? "written" : v.kind === "vector" ? "scaled" : esc(v.kind)}</span></td><td><input data-ans="${esc(v.name)}" data-unit="${esc(v.unit)}" value="${esc(am[v.name] == null ? "" : (v.unit === "m" && Math.abs(am[v.name]) < 20 ? Math.round(am[v.name] * 1000) : am[v.name]))}" style="width:6.5em" inputmode="decimal" ${dis} aria-label="Your value for ${esc(v.name)}"></td></tr>`).join("") + "</table></div>";
+  }
+  if (e.step === "openings") h += `<p><b>Are the doors right?</b> Click a door on the drawing to see what QTM read and remove it if it isn't one. Use “Draw a missed door” for one it didn't find.</p>` + (e.openings || []).map((o) => `<div class="row">${esc(o.wall)} ${esc(o.lift)} × ${o.count}</div>`).join("") +
+    ((d.removed || []).length || (d.added || []).length ? `<p><b>Your changes:</b> ${(d.removed || []).length} removed, ${(d.added || []).length} added.</p>` : "");
+  // notes
+  const mine = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.step === e.step);
+  h += `<h3 style="margin:14px 0 4px">Tell QTM what's wrong</h3><p class="hint">Write it in your own words${pin ? ". It will be pinned to the spot you marked" : ""}. Notes are saved on your Mac, with the sheet and spot. QTM can't read your words itself yet: tell me in the chat that you've left notes, and I'll read them and fix what they say. Notes stay open until you close them.</p>
+    <textarea id="notetext" placeholder="For example: CW2 tail should stop at L1, not GF"></textarea><div class="row"><button id="savenote">Save note</button>${S.notes.some((n) => n.open) ? `<button data-copynotes="1">Copy my open notes for Claude</button>` : ""}${pin ? `<span class="hint">Pinned on ${esc(pin.sheet)}</span>` : ""}</div>` +
+    mine.map((n) => `<div class="note ${n.open ? "" : "ok"}"><b>${n.i + 1}.</b> ${esc(n.text)} <span class="hint">${esc(n.at)}${n.sheet ? " · " + esc(n.sheet) : ""}</span> ${n.open ? `<button data-closenote="${n.i}">Close note</button>` : "(closed)"}</div>`).join("");
+  if (e.step !== "register" && e.step !== "quantities") {
+    if (w) h += `<div class="row" style="margin-top:12px"><button class="acc" id="go">${hasFix(e) ? "Continue with my correction" : "Looks right, continue"}</button></div>`;
+    else if (ed && S.events.length) h += `<div class="row" style="margin-top:12px"><button class="acc" id="saverun">Save my correction and re-run</button>${(S.fixes || {})[e.step] ? `<button id="clearfix">Remove my correction</button>` : ""}</div>`;
+  } else if (w) h += `<div class="row" style="margin-top:12px"><button class="acc" id="go">Continue</button></div>`;
+  h += "</div>";
+  const keep = {}; for (const id of ["notetext", "mlabel", "mnote", "mwritten", "manswer"]) if ($(id)) keep[id] = $(id).value;
+  $("side").innerHTML = inspCard(e, cur()) + measCard(e, cur()) + h;
+  for (const [id, val] of Object.entries(keep)) if ($(id) && val) $(id).value = val;
+}
+function hasFix(e) { const f = buildFix(e); return Object.keys(f).length > 0; }
+
+function results() {
+  const q = ev("quantities");
+  $("results").hidden = !q || !q.conventions;
+  if (!q || !q.conventions) { $("figs").innerHTML = ""; return; }
+  const c = q.conventions[conv];
+  const before = q.before && q.before[conv];
+  const changed = before && ["Verified", "Provisional", "Unresolved"].some((s) => Math.abs((before[s] || 0) - (c.totals[s] || 0)) > 5e-4);
+  $("figs").innerHTML = ["Verified", "Provisional", "Unresolved"].map((s) => `<div><div class="fig">${f3(c.totals[s] || 0)} m³</div><div class="figl">${s}${s === "Verified" ? " total" : ""}${changed && Math.abs((before[s] || 0) - (c.totals[s] || 0)) > 5e-4 ? `<br><span class="delta">was ${f3(before[s] || 0)} before your last change</span>` : ""}</div></div>`).join("");
+  const lifts = [...new Set(c.rows.map((r) => r.lift))];
+  const open = S.notes.map((n, i) => ({ ...n, i })).filter((n) => n.open);
+  $("results").innerHTML = `${open.length ? `<div class="row"><h2 style="flex:1">Your open notes</h2><button data-copynotes="1">Copy them for Claude</button></div><p class="hint">Paste them in our chat and I'll fix what they say. They're also kept in the work folder, in operator_notes.json.</p>${open.map((n) => `<div class="note"><b>${n.i + 1}.</b> ${esc(n.text)} <span class="hint">${esc(n.step)}${n.sheet ? " · " + esc(n.sheet) : ""} · ${esc(n.at)}</span> <button data-closenote="${n.i}">Close note</button></div>`).join("")}` : ""}
+    <div class="row"><h2 style="flex:1">Concrete by wall and lift</h2><button data-conv="to_soffit" class="${conv === "to_soffit" ? "on" : ""}">To slab soffit</button><button data-conv="full_height" class="${conv === "full_height" ? "on" : ""}">Full height</button></div>
+    <div class="scroll"><table><tr><th>Wall</th><th>Lift</th><th>Height m</th><th>Gross m³</th><th>Doors m³</th><th>Net m³</th><th>Status</th><th>Grade</th></tr>${lifts.flatMap((l) => c.rows.filter((r) => r.lift === l)).map((r) =>
+      `<tr><td>${esc(r.wall)}</td><td>${esc(r.lift)}</td><td class="n">${f3(r.height)}</td><td class="n">${f3(r.gross)}</td><td class="n">${r.openings ? "−" + f3(r.openings) : ""}</td><td class="n"><b>${f3(r.net)}</b></td><td><span class="chip ${esc(r.status)}">${esc(r.status)}</span> ${esc(r.issues.join(", "))}</td><td>${esc(r.grade)} <span class="chip ${esc(r.grade_status)}">${esc(r.grade_status)}</span></td></tr>`).join("")}</table></div>
+    <h2 style="margin-top:20px">What QTM still needs from you</h2>
+    ${q.questions.map((x) => `<div class="card ask"><div class="row"><label><b>${esc(x.name)}</b> <span class="chip ${esc(x.status)}">${esc(x.status)}</span><br><span class="hint">${esc(x.why)}</span><br><span class="hint">See: ${esc(x.see.join("; "))}</span></label>
+      <input data-qans="${esc(x.name)}" data-unit="${esc(x.unit)}" placeholder="${esc(x.unit === "m" && Math.abs(x.value) < 20 ? Math.round(x.value * 1000) + " mm" : x.value)}" style="width:7em" inputmode="decimal" aria-label="Answer for ${esc(x.name)}"><input data-qnote="${esc(x.name)}" placeholder="Note (why)" style="flex:1 1 12em"><button data-qsave="${esc(x.name)}">Save</button></div></div>`).join("") || "<p>Nothing. Every input is Verified.</p>"}
+    <h2 style="margin-top:20px">Formwork</h2><p class="hint">Total ${f3(Object.values(c.formwork_totals).reduce((a, b) => a + b, 0))} m²: Verified ${f3(c.formwork_totals.Verified || 0)} m², Provisional ${f3(c.formwork_totals.Provisional || 0)} m², Unresolved ${f3(c.formwork_totals.Unresolved || 0)} m².</p>
+    <h2 style="margin-top:20px">Exceptions</h2><div class="scroll"><table><tr><th>Severity</th><th>Code</th><th>Sheet</th><th>What</th></tr>${q.exceptions.map((x) => `<tr><td>${esc(x.sev)}</td><td>${esc(x.code)}</td><td>${esc(x.sheet)}</td><td>${esc(x.msg)}</td></tr>`).join("")}</table></div>`;
+}
+
+function toInternal(unit, typed) { const x = parseFloat(String(typed).replace(/,/g, "")); if (!isFinite(x)) return null; return unit === "m" && Math.abs(x) >= 20 && Math.abs(x) < 20000 ? x / 1000 : x; }
+function cur() { return views(ev(shown))[viewIx]; }
+function pt(evt) { const r = $("ov").getBoundingClientRect(), v = cur(); return { x: (evt.clientX - r.left) * v.w / r.width, y: (evt.clientY - r.top) * v.h / r.height }; }
+function setZoom(z, cx, cy) {
+  const st = $("stage"), r = st.getBoundingClientRect(); cx = cx ?? r.left + r.width / 2; cy = cy ?? r.top + r.height / 2;
+  const fx = (st.scrollLeft + cx - r.left) / st.scrollWidth, fy = (st.scrollTop + cy - r.top) / st.scrollHeight;
+  zoom = Math.max(1, Math.min(12, z)); $("canvas").style.width = zoom * 100 + "%";
+  st.scrollLeft = fx * st.scrollWidth - (cx - r.left); st.scrollTop = fy * st.scrollHeight - (cy - r.top);
+}
+function buildFix(e) {
+  const d = draft(e.step), out = {};
+  if (d.core && d.core !== e.chosen) out.core = d.core;
+  if (d.faces && Object.entries(d.faces).some(([f, m]) => m && m !== e.faces[f])) out.faces = d.faces;
+  if (d.answersMap && Object.keys(d.answersMap).length) out.answers = Object.entries(d.answersMap).map(([name, value]) => ({ name, value, note: "corrected in the live app" }));
+  if (e.step === "openings" && ((d.removed || []).length || (d.added || []).length)) {
+    const counts = {}; for (const o of e.openings) counts[o.wall + "|" + o.lift] = o.count;
+    const doors = e.view.doors, notes = {};
+    for (const i of d.removed || []) { const k = doors[i].wall + "|" + doors[i].lift; counts[k] = (counts[k] || 1) - 1; notes[k] = "door drawn on the elevation is not an opening"; }
+    for (const a of d.added || []) { const k = a.wall + "|" + a.lift; counts[k] = (counts[k] || 0) + 1; notes[k] = "door missing from the elevation, added by the operator"; }
+    out.openings = Object.entries(counts).map(([k, count]) => { const [wall, lift] = k.split("|"); return { wall, lift, count, ...(notes[k] ? { operator: notes[k] } : {}) }; });
+    out.removed = d.removed || []; out.added = d.added || [];
+  }
+  return out;
+}
+
+document.addEventListener("click", async (evt) => {
+  const t = evt.target.closest("button,[data-door],[data-face-pick],[data-core],[data-extra],[data-outline]"); if (!t) return;
+  const d = t.dataset;
+  try {
+    if (d.show) { show(d.show); $("tabs").scrollIntoView({ block: "start", behavior: "smooth" }); }
+    if (d.view) { viewIx = +d.view; pts = []; render(); requestAnimationFrame(focusView); }
+    if (d.tool) { $("tabs").scrollIntoView({ block: "start" }); if (tool !== d.tool) { M = M && M.done && MEASURE.includes(d.tool) ? M : null; } tool = d.tool; hoverSnap = null; if (!MEASURE.includes(tool)) { M = null; } render(); }
+    if (d.arc) { arcOn = !arcOn; if (M) M.via = null; render(); }
+    if (d.snap) { snapOn = !snapOn; hoverSnap = null; render(); }
+    if (d.mundo) undo();
+    if (d.mfinish) finish();
+    if (d.mhole && M && M.closed) { M.rings.push([]); M.ring = M.rings.length - 1; M.done = false; arcOn = false; render(); $("mout").textContent = "Click round the cut-out. Finish when it's closed."; }
+    if (d.mcancel) { M = null; render(); }
+    if (d.msave) { t.disabled = true; await saveMeasure(d.msave); render(); }
+    if (d.medit) editMeasure(+d.medit);
+    if (d.mdel) { if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Click again to delete"; return; } await api("/api/measure/delete", { id: +d.mdel }); lastKey = ""; }
+    if (d.iclose) { insp = null; render(); }
+    if (d.imeasure) { tool = "line"; M = null; preAnswer = d.imeasure; render(); $("mout").textContent = "Click both ends of it on the drawing. When you save, pick " + d.imeasure + "."; }
+    if (d.iuse) { const inp = document.querySelector(`[data-iretype="${CSS.escape(d.iuse)}"]`), val = toInternal("m", inp.value);
+      if (val === null) return ($("status").textContent = "Type a number first (mm).");
+      if (waitingHere(shown)) { const dr = draft(shown); dr.answersMap = { ...(dr.answersMap || {}), [d.iuse]: val }; render(); $("status").textContent = "Your value is ready. Press the orange button to continue with it."; }
+      else { t.disabled = true; await api("/api/answer", { name: d.iuse, value: val, note: "typed by the operator after checking the drawing" }); forgetDraftAnswer(d.iuse); $("status").textContent = "Saved as your answer. The quantities were worked out again."; } }
+    if (d.itoggle !== undefined) { const dr = draft("openings"), i = +d.itoggle; dr.removed = (dr.removed || []).includes(i) ? dr.removed.filter((x) => x !== i) : [...(dr.removed || []), i]; render(); }
+    if (d.copynotes) { const ok = await copyNotes(); t.textContent = ok ? "Copied. Paste it in the chat with Claude" : "Couldn't copy: the notes are in operator_notes.json"; }
+    if (tool === "look" && (d.outline || d.extra !== undefined || d.facePick || d.door !== undefined || d.core)) inspect(d);
+    if (d.zoom) d.zoom === "fit" ? setZoom(1) : d.zoom === "focus" ? focusView() : setZoom(zoom * (d.zoom === "in" ? 1.5 : 1 / 1.5));
+    if (d.conv) { conv = d.conv; results(); }
+    if (d.core && tool === "look" && editable("cores")) { draft("cores").core = d.core; render(); $("status").textContent = d.core + " picked as the lift core. Press the orange button to use it."; }
+    if (t.id === "startbtn") { await api("/api/start", { pause: $("pause").checked, pdfs: S.pdfs }); shown = null; for (const k in drafts) delete drafts[k]; }
+    if (t.id === "go" || d.go) { t.disabled = true; await api("/api/continue", { fix: buildFix(ev(shown)) }); delete drafts[shown]; }
+    if (t.id === "saverun") { t.disabled = true; await api("/api/fix", { step: shown, fix: buildFix(ev(shown)) }); delete drafts[shown]; await api("/api/start", { pause: false, pdfs: S.pdfs }); $("status").textContent = "Re-running with your corrections…"; }
+    if (t.id === "clearfix") { await api("/api/fix", { step: shown, fix: null }); delete drafts[shown]; render(); }
+    if (t.id === "savenote") { const text = $("notetext").value.trim(); if (!text) return; const v = cur();
+      await api("/api/note", { step: shown, text, sheet: pin ? pin.sheet : v && v.sheet, x: pin ? pin.x : null, y: pin ? pin.y : null }); $("notetext").value = ""; pin = null; lastKey = ""; }
+    if (d.closenote) { if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Click again to close it"; return; } await api("/api/note/close", { i: +d.closenote }); lastKey = ""; }
+    if (d.qsave) { const name = d.qsave, inp = document.querySelector(`[data-qans="${CSS.escape(name)}"]`), v = toInternal(inp.dataset.unit, inp.value);
+      if (v === null) return ($("status").textContent = "Type a number first.");
+      t.disabled = true; t.classList.add("busy"); await api("/api/answer", { name, value: v, note: document.querySelector(`[data-qnote="${CSS.escape(name)}"]`).value }); forgetDraftAnswer(name); }
+  } catch (e) { $("status").textContent = "Problem: " + e.message; if (t.dataset.msave) { lastSaved = { text: "Not saved: " + e.message }; render(); } }
+});
+document.addEventListener("change", (evt) => {
+  const t = evt.target;
+  if (t.dataset.role !== undefined) S.pdfs[+t.dataset.role].role = t.value;
+  if (t.name === "core") { draft("cores").core = t.value; side(ev(shown)); }
+  if (t.dataset.face) { const d = draft("faces"); d.faces = { ...(d.faces || {}), [t.dataset.face]: t.value.trim().toUpperCase() }; render(); }
+  if (t.dataset.ans) { const d = draft(shown), v = toInternal(t.dataset.unit, t.value); d.answersMap = { ...(d.answersMap || {}) }; if (v === null) delete d.answersMap[t.dataset.ans]; else d.answersMap[t.dataset.ans] = v; side(ev(shown)); }
+});
+const stg = $("stage");
+stg.addEventListener("wheel", (evt) => { if (!evt.ctrlKey && !evt.metaKey) return; evt.preventDefault(); setZoom(zoom * Math.exp(-evt.deltaY * 0.003), evt.clientX, evt.clientY); }, { passive: false });
+stg.addEventListener("pointerdown", (evt) => {
+  const e = ev(shown); if (!e || evt.button > 0) return;
+  const vh = evt.target.closest("[data-vtx],[data-via]");
+  if (vh && M) { const [ri, i] = (vh.dataset.vtx || vh.dataset.via).split(",").map(Number); vdrag = { ri, i, via: !!vh.dataset.via, x: evt.clientX, y: evt.clientY, moved: false }; stg.setPointerCapture(evt.pointerId); return; }
+  if (tool === "look") { if (evt.target.closest("[data-door],[data-face-pick],[data-core],[data-extra],[data-outline]")) return; pan = { x: evt.clientX, y: evt.clientY, l: stg.scrollLeft, t: stg.scrollTop }; stg.classList.add("panning"); stg.setPointerCapture(evt.pointerId); return; }
+  if (MEASURE.includes(tool)) { if (evt.detail > 1) return; addPoint(pt(evt), evt.shiftKey); }
+  if (tool === "pin") { const q = pt(evt); pin = { sheet: cur().sheet, x: q.x, y: q.y }; tool = "look"; render(); $("notetext").focus(); }
+  if (tool === "door") { const q = pt(evt); drag = { x0: q.x, y0: q.y, x1: q.x, y1: q.y }; stg.setPointerCapture(evt.pointerId); }
+});
+stg.addEventListener("pointermove", (evt) => {
+  if (pan) { stg.scrollLeft = pan.l - (evt.clientX - pan.x); stg.scrollTop = pan.t - (evt.clientY - pan.y); }
+  if (vdrag && !vdrag.moved && Math.hypot(evt.clientX - vdrag.x, evt.clientY - vdrag.y) < 4) return;
+  if (vdrag) { vdrag.moved = true; const q = pt(evt), p = M.rings[vdrag.ri][vdrag.i]; if (vdrag.via) p.via = { x: q.x, y: q.y }; else { p.x = q.x; p.y = q.y; } stage(ev(shown)); return; }
+  if (MEASURE.includes(tool) && cur()) hoverAt(pt(evt));
+  if (drag) { const q = pt(evt); drag.x1 = q.x; drag.y1 = q.y; stage(ev(shown)); }
+});
+stg.addEventListener("pointerup", async (evt) => {
+  if (pan) { pan = null; stg.classList.remove("panning"); return; }
+  if (vdrag && !vdrag.moved) {      // a click on a point, not a drag: the first point closes an area
+    const g = vdrag; vdrag = null;
+    if (M.kind === "area" && !M.done && g.ri === M.ring && g.i === 0 && M.rings[M.ring].length >= 3) { if (M.via) { M.rings[M.ring][0] = { ...M.rings[M.ring][0], via: M.via }; M.via = null; } finish(); }
+    else if (MEASURE.includes(tool) && !M.done) addPoint(pt(evt), evt.shiftKey);
+    return; }
+  if (vdrag) { const g = vdrag; vdrag = null; const q = await snapAt(pt(evt)), p = M.rings[g.ri][g.i]; if (g.via) p.via = { x: q.x, y: q.y }; else { p.x = q.x; p.y = q.y; } lastSaved = null; render(); return; }
+  if (!drag) return; const b = drag; drag = null; const e = ev(shown), v = e.view;
+  const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+  if (x1 - x0 < 8 || y1 - y0 < 8) return render();
+  const wall = v.walls.find((w) => x0 >= w.x && x1 <= w.x + w.w);
+  const near = [...v.doors].sort((a, c) => Math.abs(a.y + a.h - y1) - Math.abs(c.y + c.h - y1))[0];
+  const lift = near && Math.abs(near.y + near.h - y1) < 40 ? near.lift : null;
+  if (!wall || !lift) { $("mout").textContent = "Draw it inside one wall's column, on the same floor line as other doors."; return render(); }
+  const d = draft("openings"); d.added = [...(d.added || []), { wall: wall.mark, lift, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }]; render();
+});
+stg.addEventListener("pointerleave", () => { if (hoverSnap) { hoverSnap = null; stage(ev(shown)); } });
+stg.addEventListener("dblclick", () => { if (tool === "polyline" || tool === "area") finish(); });
+document.addEventListener("keydown", (evt) => {
+  if (evt.target.closest("input,textarea,select") || !MEASURE.includes(tool)) return;
+  if (evt.key === "Enter") finish(); else if (evt.key === "Escape") { M = null; render(); } else if (evt.key === "Backspace") { evt.preventDefault(); undo(); }
+  else if (evt.key === "a" || evt.key === "A") { arcOn = !arcOn; if (M) M.via = null; render(); } else if (evt.key === "s" || evt.key === "S") { snapOn = !snapOn; hoverSnap = null; render(); }
+});
+function undo() {
+  if (!M) return; if (M.via) { M.via = null; return render(); }
+  const ring = M.rings[M.ring]; ring.pop(); M.done = false;
+  if (M.ring === 0) M.closed = false;
+  if (!ring.length && M.ring > 0) { M.rings.pop(); M.ring--; M.done = true; }
+  if (!M.rings[0].length) M = null;
+  render();
+}
+function inspect(d) {
+  const v = cur(); if (!v) return;
+  if (d.outline || d.core) { const ol = d.core ? (v.others.find((o) => o.id === d.core) || {}).outline : v.outline; const xs = (ol || [[]])[0].map((p) => p[0]), ys = (ol || [[]])[0].map((p) => p[1]);
+    insp = { type: "core", sheet: v.sheet, core: d.core || v.core, box: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } }; }
+  if (d.facePick) { const l = v.labels.find((x) => x.face === d.facePick); insp = { type: "face", sheet: v.sheet, face: d.facePick, box: { x: l.x - 44, y: l.y - 20, w: 88, h: 40 } }; }
+  if (d.extra !== undefined) { const x = v.extras[+d.extra]; insp = { type: "extra", sheet: v.sheet, x, box: { x: x.x, y: x.y, w: x.w, h: x.h } }; }
+  if (d.door !== undefined) { const dd = v.doors[+d.door]; insp = { type: "door", sheet: v.sheet, i: +d.door, d: dd, box: { x: dd.x, y: dd.y, w: dd.w, h: dd.h } }; }
+  render();
+}
+poll();
+}
+</script>
+</body>
+</html>

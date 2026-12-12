@@ -478,6 +478,7 @@ class OpeningMeasure:
     height_mm: float
     sheet: str
     takeoff_mm: tuple[float, float] | None = None    # the size the takeoff deducts for it
+    bbox: tuple[float, float, float, float] | None = None   # sheet position (pt), for showing it
 
 
 def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Value],
@@ -541,7 +542,8 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
                                      f"floor line (a penetration?); it is not deducted", sheet=sheet,
                                      bbox=(b.x0, b.y0, b.x1, b.y1)))
             continue
-        found.append(OpeningMeasure(wall, base_to_lift.get(level, level), b.w * k, b.h * k, sheet))
+        found.append(OpeningMeasure(wall, base_to_lift.get(level, level), b.w * k, b.h * k, sheet,
+                                    bbox=(b.x0, b.y0, b.x1, b.y1)))
     found.sort(key=lambda o: (o.wall, [l["name"] for l in spec["lifts"]].index(o.lift)
                               if o.lift in [l["name"] for l in spec["lifts"]] else 99))
     # counts per wall and lift against the takeoff
@@ -549,10 +551,15 @@ def measure_openings(spec: dict, con: sqlite3.Connection, values: dict[str, Valu
     got: dict[tuple[str, str], int] = {}
     for o in found:
         got[(o.wall, o.lift)] = got.get((o.wall, o.lift), 0) + 1
+    # an opening count the operator set on purpose (live app: a door the drawing misses, or one
+    # that is not real) stays reported, but is the operator's decision, not an error
+    by_operator = {(o["wall"], o["lift"]): o["operator"] for o in spec["openings"] if o.get("operator")}
     for key in sorted(set(want) | set(got)):
         if want.get(key, 0) != got.get(key, 0):
-            excs.append(QtmException("MEAS_OPENING_COUNT", Severity.ERROR,
-                                     f"{key[0]} {key[1]}: takeoff has {want.get(key, 0)} opening(s), {sheet} shows {got.get(key, 0)}",
+            why = by_operator.get(key)
+            excs.append(QtmException("MEAS_OPENING_COUNT", Severity.WARNING if why else Severity.ERROR,
+                                     f"{key[0]} {key[1]}: takeoff has {want.get(key, 0)} opening(s), {sheet} shows {got.get(key, 0)}"
+                                     + (f"; operator: {why}" if why else ""),
                                      sheet=sheet, evidence={"wall": key[0], "lift": key[1]}))
     # sizes against each opening's own takeoff size (default door_w x door_h)
     names = {(o["wall"], o["lift"]): (o.get("width", "door_w"), o.get("height", "door_h")) for o in spec["openings"]}

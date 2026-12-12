@@ -178,13 +178,21 @@ def _core_on_setout(ts: TextSheet, inner_x_text: str, inner_y_text: str):
     return best[1] if best else None
 
 
-def generate(con: sqlite3.Connection, alphabet) -> Generated:
+def generate(con: sqlite3.Connection, alphabet, checkpoint=None) -> Generated:
+    """Write the trial from the drawings. checkpoint(stage, payload) is called after each stage
+    (cores, faces, values, pieces, openings) so an operator can watch the run; it may return
+    a correction that the rest of the run uses: {"core": id}, {"faces": {face: mark}} or
+    {"openings": [{"wall", "lift", "count", "operator"}]}. Values are corrected as answers."""
     g = Generated({})
+    stop = checkpoint or (lambda stage, payload: None)
     f, q = g.findings.append, g.questions.append
 
     # 1. the lift core on the structural plans
     plans, cores = find_cores(con)
     core: CoreRecord = max(cores, key=lambda c: len(c.levels))
+    fix = stop("cores", {"plans": plans, "cores": cores, "core": core}) or {}
+    if fix.get("core"):
+        core = next(c for c in cores if c.id == fix["core"])
     f(Finding("structural slab plans", ", ".join(f"{p.sheet} {p.short}" for p in plans), "sheet titles"))
     ins = [lv.inner_mm for lv in core.levels]
     f(Finding("lift core", f"{core.id} on {len(core.levels)} plans, shaft {ins[0][0]:.0f} x {ins[0][1]:.0f} (scaled)",
@@ -200,6 +208,9 @@ def generate(con: sqlite3.Connection, alphabet) -> Generated:
             votes.setdefault(face, {}).setdefault(mark, 0)
             votes[face][mark] += 1
     faces = {face: max(v, key=v.get) for face, v in votes.items()}
+    fix = stop("faces", {"core": core, "faces": dict(faces), "votes": votes, "per_sheet": names}) or {}
+    if fix.get("faces"):
+        faces = {**faces, **fix["faces"]}
     for face in ("top", "bottom", "left", "right"):
         if face not in faces:
             q(f"Which wall is the {face} face of the lift core? (S6.xx plans, beside the shaft)")
@@ -283,6 +294,8 @@ def generate(con: sqlite3.Connection, alphabet) -> Generated:
         text_value("lid_underside_above_roof", det.sheet, lid[1], lid[0],
                    "storey-height chain in the lift section: top floor to the underside of the lift lid")
         f(Finding("lid_underside_above_roof", lid[1], det.sheet))
+
+    stop("values", {"values": values})
 
     # 3. lifts: walls under each slab plan; the walls on the top plan run on up to the lift lid
     lifts = []
@@ -369,6 +382,8 @@ def generate(con: sqlite3.Connection, alphabet) -> Generated:
               f"no single written dimension matches on {', '.join(looked) or 'the setout plans'}. Length?")
         pieces.append({"mark": mark, "length": name, "thk": "wall_thk", "lifts": gr["lifts"], "part": part,
                        "abuts": faces.get(past, past)})
+
+    stop("pieces", {"core": core, "pieces": pieces, "values": values})
 
     # 5. structural levels at the core (SSL reader) on the setout plans
     near = None
@@ -463,7 +478,10 @@ def generate(con: sqlite3.Connection, alphabet) -> Generated:
         spec["levels_ssl"] = levels_ssl
         spec["ffl_kept"] = {rl_names[top_plan.short]: "only the top of the last lift uses it, up to the lid"}
     g.spec = spec
-    _openings_from_elevations(con, g)
+    found = _openings_from_elevations(con, g)
+    fix = stop("openings", {"spec": spec, "found": found}) or {}
+    if fix.get("openings") is not None:
+        spec["openings"] = fix["openings"]
     return g
 
 
@@ -474,7 +492,7 @@ def _openings_from_elevations(con, g: Generated) -> None:
     spec = g.spec
     spec["openings"] = []
     if "measure_openings" not in spec:
-        return
+        return []
     values, _ = load_values(spec, con)
     found, excs, _ = measure_openings(spec, con, values, {})
     counts: dict = {}
@@ -499,6 +517,7 @@ def _openings_from_elevations(con, g: Generated) -> None:
     for e in excs:
         if e.code == "MEAS_OPENING_UNPLACED":
             g.questions.append(e.message)
+    return found
 
 
 def _slab_thickness(con, sheet: str, core: CoreRecord, alphabet) -> tuple[float | None, float | None]:
