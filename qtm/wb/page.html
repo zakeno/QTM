@@ -98,6 +98,9 @@ tr.sub td{background:#f3f5f9;font-weight:600}
       <button data-tool="hole" title="Cut-out (H): draw a hole in the area you just drew">Cut-out</button>
       <button data-tool="count" title="Count (C): one click per item">Count</button>
       <span class="sep"></span>
+      <button data-tool="trace" title="Measure it for me (T): hover inside a shape to see its outline, click to take it">Trace</button>
+      <select id="tracekey" title="Which lines the trace follows" style="max-width:150px"><option value="solid">all solid lines</option></select>
+      <span class="sep"></span>
       <button data-tool="scale" title="Check the sheet's scale against a written dimension (K)">Check scale</button>
       <span class="sep"></span>
       <button id="snapbtn" class="on" title="Snap to drawing corners and edges (S)">Snap</button>
@@ -166,8 +169,9 @@ function showScale(sid){
 }
 function openSheet(sid, focus){
   const s = S.sheets.find(x=>x.id===sid); if (!s) return;
-  if (S.sid !== sid){ S.sid=sid; S.sheet=s; S.pts=[]; S.holes=[]; S.sel=null; S.similar=null; S.boxRes=null; $("#tiles").innerHTML=""; tileEls.clear();
-    api("/api/index",{sid}).catch(()=>{}); }
+  if (S.sid !== sid){ S.sid=sid; S.sheet=s; S.pts=[]; S.holes=[]; S.sel=null; S.similar=null; S.boxRes=null; S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; $("#tiles").innerHTML=""; tileEls.clear();
+    $("#tracekey").innerHTML='<option value="solid">all solid lines</option>';
+    api("/api/index",{sid}).then(()=>{ if(S.sid===sid) loadStyles(); }).catch(()=>{}); }
   renderSheets();
   if (focus) zoomTo(focus); else fit();
   setHint();
@@ -290,6 +294,25 @@ function drawOverlay(){
     h+=`<path d="${shapePath(pts,closed)}" fill="${closed?"#ff9800":"none"}" fill-opacity=".2" stroke="#e65100" stroke-width="2.2" stroke-dasharray="${S.cursor?"":""}"/>`;
     S.pts.forEach(p=>{ const [x,y]=P(p.x,p.y); h+=`<circle cx="${x}" cy="${y}" r="3.5" fill="#e65100"/>`; if(p.via){ const [vx,vy]=P(p.via.x,p.via.y); h+=`<circle cx="${vx}" cy="${vy}" r="3" fill="#fff" stroke="#e65100"/>`; } });
   }
+  if (S.tool==="trace" && S.hoverTrace){
+    const t=S.hoverTrace;
+    if (t.ok) t.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="#00c853" fill-opacity=".25" fill-rule="evenodd" stroke="#00a843" stroke-width="2.5"/>`; });
+    (t.ok?t.closed_gaps:t.gaps||[]).forEach(g=>{ const [x0,y0]=P(g.a[0],g.a[1]),[x1,y1]=P(g.b[0],g.b[1]); h+=`<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${t.ok?"#ff9800":"#e53935"}" stroke-width="4" stroke-linecap="round"/><circle cx="${x0}" cy="${y0}" r="5" fill="none" stroke="#e53935" stroke-width="2"/>`; });
+  }
+  if (S.shapes) S.shapes.forEach((sh,i)=>{ if(sh.same) return; sh.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="${sh.tick?"#00bcd4":"#999"}" fill-opacity="${sh.tick?.35:.15}" fill-rule="evenodd" stroke="#008ba3" stroke-width="1.5"/>`; });
+    const c=P((sh.bbox[0]+sh.bbox[2])/2,(sh.bbox[1]+sh.bbox[3])/2); h+=`<text x="${c[0]}" y="${c[1]+4}" font-size="11" font-weight="700" text-anchor="middle" fill="#006978" stroke="#fff" stroke-width="3" paint-order="stroke">${i+1}</text>`; });
+  if (S.split){
+    const cols={top:"#d62728",bottom:"#1f77b4",left:"#2ca02c",right:"#9467bd"};
+    S.split.walls.forEach(w=>{ w.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="${cols[w.face]}" fill-opacity=".45" fill-rule="evenodd" stroke="${cols[w.face]}" stroke-width="2"/>`; });
+      const r=w.rings[0].outer, xs=r.map(p=>p[0]), ys=r.map(p=>p[1]); const [x,y]=P((Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2);
+      h+=`<text x="${x}" y="${y+4}" font-size="13" font-weight="700" text-anchor="middle" fill="${cols[w.face]}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(S.split.names[w.face]||w.name)}</text>`; });
+    S.split.pieces.forEach(pc=>pc.rings.forEach(g=>{ h+=`<path d="${ring(g.outer)}" fill="${cols[pc.face]}" fill-opacity=".25" stroke="${cols[pc.face]}" stroke-dasharray="4 3" stroke-width="2"/>`; }));
+  }
+  if (S.reshape){
+    const r=S.reshape; let d=shapePath(r.points, r.closed); (r.holes||[]).forEach(x=>d+=shapePath(x,true));
+    h+=`<path d="${d}" fill="${r.closed?"#ff9800":"none"}" fill-opacity=".2" fill-rule="evenodd" stroke="#e65100" stroke-width="2.5"/>`;
+    r.points.forEach((q,i)=>{ const [x,y]=P(q.x,q.y); h+=`<rect data-handle="${i}" x="${x-6}" y="${y-6}" width="12" height="12" fill="#fff" stroke="#e65100" stroke-width="2.5" style="cursor:move;pointer-events:all"/>`; });
+  }
   if (S.snapPt && S.tool!=="select"){ const [x,y]=P(S.snapPt.x,S.snapPt.y); h+= S.snapPt.kind==="corner" ? `<rect x="${x-5}" y="${y-5}" width="10" height="10" fill="none" stroke="#00c853" stroke-width="2"/>` : S.snapPt.kind==="middle" ? `<path d="M${x-6},${y+5}L${x},${y-6}L${x+6},${y+5}Z" fill="none" stroke="#00c853" stroke-width="2"/>` : `<path d="M${x-5},${y-5}L${x+5},${y+5}M${x+5},${y-5}L${x-5},${y+5}" stroke="#00c853" stroke-width="2"/>`; }
   ov.innerHTML=h;
 }
@@ -311,10 +334,12 @@ view.addEventListener("mousemove", e=>{
   const p=toSheet(e.clientX,e.clientY);
   const mm = S.sheet.mm_per_pt ? `${fmt(p.x*S.sheet.mm_per_pt/1000,3)} , ${fmt(p.y*S.sheet.mm_per_pt/1000,3)} m on sheet` : "";
   $("#cursor").textContent = `${S.sheet.number} · zoom ${Math.round(S.view.s*100)}% · ${mm}`;
+  if (S.drag?.handle!=null){ const q=S.snap&&S.snapPt?S.snapPt:p; S.reshape.points[S.drag.handle]={x:p.x,y:p.y}; S.reshape.dirty=true; drawOverlay(); return; }
   if (S.drag){
     if (S.drag.pan){ S.view.ox=S.drag.ox+(e.clientX-S.drag.cx); S.view.oy=S.drag.oy+(e.clientY-S.drag.cy); draw(); return; }
     S.drag.x1=p.px; S.drag.y1=p.py; if (Math.hypot(S.drag.x1-S.drag.x0,S.drag.y1-S.drag.y0)>6) S.drag.box=true; drawOverlay(); return;
   }
+  if (S.tool==="trace"){ hoverTrace(p); return; }
   if (S.tool!=="select" && S.tool!=="count"){
     let c={x:p.x,y:p.y};
     if (e.shiftKey && S.pts.length) c=ortho(S.pts[S.pts.length-1], c);
@@ -331,12 +356,14 @@ function ortho(a,c){ return Math.abs(c.x-a.x) > Math.abs(c.y-a.y) ? {x:c.x,y:a.y
 view.addEventListener("mousedown", e=>{
   if(!S.sheet) return;
   if (e.button===1 || e.button===2 || e.code==="Space" || spaceDown || (S.tool!=="select" && e.button===0 && e.metaKey)){ S.drag={pan:true,cx:e.clientX,cy:e.clientY,ox:S.view.ox,oy:S.view.oy}; return; }
+  const hd=e.target.closest?.("[data-handle]"); if (hd && S.reshape){ S.drag={handle:+hd.dataset.handle}; e.stopPropagation(); return; }
   if (S.tool==="select"){ const p=toSheet(e.clientX,e.clientY); S.drag={x0:p.px,y0:p.py,x1:p.px,y1:p.py,box:false,alt:e.altKey}; }
 });
 view.addEventListener("contextmenu", e=>e.preventDefault());
 let spaceDown=false;
 window.addEventListener("mouseup", async e=>{
   const d=S.drag; S.drag=null; if(!d||d.pan) return;
+  if (d.handle!=null){ S.justDragged=true; setTimeout(()=>S.justDragged=false,50); renderPanel(); return; }
   if (d.box){
     const a=toSheetPx(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1)), b=toSheetPx(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
     const rect=[a.x,a.y,b.x,b.y];
@@ -370,7 +397,8 @@ function inPoly(p,pts){ let c=false; for(let i=0,j=pts.length-1;i<pts.length;j=i
 function segDist(p,a,b){ const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy; const t=L?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/L)):0; return Math.hypot(a.x+t*dx-p.x,a.y+t*dy-p.y); }
 
 view.addEventListener("click", async e=>{
-  if(!S.sheet || S.tool==="select" || e.button!==0 || e.metaKey) return;
+  if(!S.sheet || S.tool==="select" || e.button!==0 || e.metaKey || S.justDragged) return;
+  if (S.tool==="trace"){ const p=toSheet(e.clientX,e.clientY); await takeTrace(p); return; }
   const raw=toSheet(e.clientX,e.clientY);
   let c = {x:raw.x,y:raw.y};
   if (e.shiftKey && S.pts.length) c = ortho(S.pts[S.pts.length-1], c);
@@ -400,9 +428,9 @@ window.addEventListener("keydown", e=>{
   if (S.pts.length && /^[0-9.]$/.test(e.key)){ S.typed+=e.key; setHint(); return; }
   if (S.pts.length && e.key==="Backspace" && S.typed){ S.typed=S.typed.slice(0,-1); setHint(); return; }
   if (e.key==="Enter"){ if (S.typed && S.pts.length) placeTyped(); else if (S.pts.length) finishShape(); return; }
-  if (e.key==="Escape"){ S.pts=[]; S.typed=""; S.arcVia=null; S.sel=null; S.similar=null; S.boxRes=null; S.pending=null; drawOverlay(); renderPanel(); setHint(); return; }
+  if (e.key==="Escape"){ S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; S.pts=[]; S.typed=""; S.arcVia=null; S.sel=null; S.similar=null; S.boxRes=null; S.pending=null; drawOverlay(); renderPanel(); setHint(); return; }
   if (e.key==="Backspace" && S.pts.length){ S.pts.pop(); drawOverlay(); return; }
-  const k={v:"select",l:"line",p:"polyline",a:"area",h:"hole",c:"count",k:"scale"}[e.key.toLowerCase()];
+  const k={v:"select",l:"line",p:"polyline",a:"area",h:"hole",c:"count",k:"scale",t:"trace"}[e.key.toLowerCase()];
   if (k && !e.metaKey && !e.ctrlKey){ setTool(k); return; }
   if (e.key.toLowerCase()==="s" && !e.metaKey){ toggleSnap(); }
   if (e.key.toLowerCase()==="f" && !e.metaKey){ fit(); }
@@ -422,7 +450,7 @@ function placeTyped(){
 function setTool(t){
   if (t==="hole" && !S.lastArea){ toast("Draw an area first, then add its cut-outs."); return; }
   if (S.pending && S.pending.kind!=="shape") S.pending=null;
-  S.tool=t; if (t!=="hole") { S.pts=[]; } S.typed=""; S.cursor=null; S.snapPt=null;
+  S.tool=t; S.hoverTrace=null; if (t!=="hole") { S.pts=[]; } S.typed=""; S.cursor=null; S.snapPt=null;
   document.querySelectorAll("#tools [data-tool]").forEach(b=>b.classList.toggle("on", b.dataset.tool===t));
   view.style.cursor = t==="select" ? "default" : "crosshair"; setHint(); drawOverlay();
 }
@@ -436,7 +464,8 @@ function setHint(){
     area:"Click round the outline; Alt+click for an arc. Double-click or Enter to close it.",
     hole:"Draw a cut-out inside the area; Enter to close it. Then draw another, or press Done in the panel.",
     count:"Click each item once. A second click on the same item is refused.",
-    scale:"Click both ends of a written dimension; then type what the drawing says."}[S.tool];
+    scale:"Click both ends of a written dimension; then type what the drawing says.",
+    trace:"Hover inside a shape: QTM shows the outline it would take (green). Click to take it. Red marks are gaps in the lines. Choose which lines it follows beside the button."}[S.tool];
   $("#hinttext").innerHTML = esc(t) + (S.typed?` &nbsp; <b>typed: ${esc(S.typed)} mm (Enter)</b>`:"") + (S.pts.length?` &nbsp; ${S.pts.length} point${S.pts.length>1?"s":""} · Esc cancels`:"");
 }
 function finishShape(){
@@ -473,6 +502,7 @@ function panelElement(){
       <div class="row"><button class="primary" onclick="saveScale()">Check scale</button><button onclick="cancelPending()">Cancel</button></div></div>`;
   }
   if (S.pending?.kind==="shape") return pendingShape();
+  if (S.split) return splitView();
   if (S.elementId){ const e=S.state.elements.find(x=>x.id===S.elementId); if (e) return elementView(e); }
   if (S.boxRes) return boxView();
   if (S.sel) return selView();
@@ -508,7 +538,7 @@ function selView(){
   if (s.what==="text") info=`Text: <b>${esc(s.text)}</b> (${esc(s.kind)})`;
   const canMeasure = s.what!=="text";
   return `<h3>Selection on ${esc(S.sheet.number)}</h3><div class="box">${info}
-     <div class="row">${s.what!=="text"?`<button onclick="selectSimilar()">Select similar</button>`:""}<button onclick="S.sel=null;renderPanel();drawOverlay()">Clear</button></div>
+     <div class="row">${s.what!=="text"?`<button onclick="selectSimilar()">Select similar</button>`:""}${s.what==="fill"&&s.rings.some(r=>r.holes.length)?`<button onclick="splitCore()">Split into walls</button>`:""}<button onclick="S.sel=null;renderPanel();drawOverlay()">Clear</button></div>
      ${S.similar?`<div class="muted">Similar: <b>${S.similar.count}</b> ${S.similar.what==="fill"?"fills":"lines"} drawn the same way on this sheet (shown in blue).${S.similar.left_out&&Object.keys(S.similar.left_out).length?` Left out: ${Object.entries(S.similar.left_out).map(([k,v])=>`${v} in the ${k}`).join(", ")}.`:""}</div>`:""}</div>
      ${canMeasure ? newElementForm(S.sel.sug, "n") + `<div class="row"><button class="primary" onclick="makeFromSel()">Make element from this</button>${lastEl()?`<button onclick="addSelTo(${lastEl().id})">Add to ${esc(lastEl().name)}</button>`:""}</div>` : ""}`;
 }
@@ -526,12 +556,14 @@ function pendingShape(){
   const role = kind==="area" ? "plan" : "length";
   return `<h3>You drew ${kind==="area"?"an area":"a "+kind}</h3>
    <div class="box"><div class="muted">QTM measures it from the drawing's vectors when you save it.${kind==="area"&&p.holes.length?` ${p.holes.length} cut-out(s).`:""}</div>
+   ${p.how==="traced"?`<div class="src">Traced from the drawing's lines${p.closed_gaps?.length?`; QTM closed ${p.closed_gaps.length} small gap(s) under 1 mm on paper (orange)`:""}. It stays Provisional until a written dimension on this sheet agrees.</div>
+     <div class="row"><button onclick="findShapes()">Find similar shapes</button></div>${shapesBox()}`:""}
    ${kind==="area"?`<div class="row"><button onclick="setTool('hole')">Add a cut-out</button></div>`:""}
    <div class="row"><label>It measures</label><select id="prole">${(kind==="area"?["plan","opening"]:["length","height"]).map(r=>`<option ${r===role?"selected":""}>${r}</option>`).join("")}</select></div>
    ${kind!=="area"?`<div class="row"><label>Written dimension</label><input id="pwritten" placeholder="mm, if the drawing gives one"></div><div class="src">QTM compares the two and raises a question if they disagree.</div>`:""}</div>
    ${e?`<div class="row"><button class="primary" onclick="saveShape(${e.id})">Add to ${esc(e.name)}</button><span class="muted">or make a new element:</span></div>`:""}
    ${newElementForm(p.sug, "s")}
-   <div class="row"><button class="${e?"":"primary"}" onclick="saveShape(null)">Make element</button><button onclick="cancelPending()">Cancel</button></div>`;
+   <div class="row"><button class="${e?"":"primary"}" onclick="saveShape(null)">Make element${S.shapes&&S.shapes.some(x=>x.tick&&!x.same)?`s (this + ${S.shapes.filter(x=>x.tick&&!x.same).length} ticked)`:""}</button><button onclick="cancelPending()">Cancel</button></div>`;
 }
 function elementView(e){
   const fl=S.state.types[e.type]; const fields=[...(fl?.fields||[]), ...((fl?.subtypes.find(s=>s.name===e.subtype)||{}).fields||[])];
@@ -555,7 +587,7 @@ function elementView(e){
       ${m.check?`<div class="src">written ${fmt(m.check.written,0)} mm, measured ${fmt(m.check.measured,0)} mm: ${m.check.ok?"agrees":"<b style='color:#c62828'>conflict</b>"}</div>`:""}
       ${m.issues.map(i=>`<div class="todo">${esc(i)}</div>`).join("")}
       ${m.conflict?`<div class="row"><button onclick="conflict(${m.id},'written')">Use the written figure</button><button onclick="conflict(${m.id},'measured')">Keep measured</button></div>`:""}
-      <div class="row">${m.sheet_id?`<button onclick="showMeasurement(${e.id},${m.id})">Show on drawing</button>`:""}<button class="danger" onclick="delMeasurement(${m.id})">Remove</button></div></div>`).join("")}
+      <div class="row">${m.sheet_id?`<button onclick="showMeasurement(${e.id},${m.id})">Show on drawing</button>`:""}${m.sheet_id&&m.kind!=="count"?(S.reshape?.mid===m.id?`<button class="primary" onclick="saveReshape()">Save the new shape</button><button onclick="S.reshape=null;renderPanel();drawOverlay()">Cancel</button>`:`<button onclick="startReshape(${e.id},${m.id})">Reshape</button>`):""}<button class="danger" onclick="delMeasurement(${m.id})">Remove</button></div></div>`).join("")}
     <div class="row" style="margin-top:8px"><button onclick="typedOpening(${e.id})">+ Opening W × H</button><button onclick="typedLength(${e.id})">+ Typed length</button></div>
     <div class="muted">To add a drawn measurement, draw it with Line, Polyline, Area or Count while this element is open, on any sheet.</div>
   </div>
@@ -632,12 +664,100 @@ async function addSelTo(id){
 }
 async function saveShape(intoId){
   const p=S.pending; const role=$("#prole").value; const written=$("#pwritten")?.value.trim()||null;
-  const m={kind:p.tool, sheet_id:S.sid, points:p.pts, holes:p.holes||[], role, how:"drawn", written_mm:written};
+  const m={kind:p.tool, sheet_id:S.sid, points:p.pts, holes:p.holes||[], role, how:p.how||"drawn", written_mm:written};
   if (intoId){ await api("/api/measure/add",{id:intoId, measurement:m}); S.pending=null; S.lastArea=null; S.holes=[]; await refresh(); selectElement(intoId); }
-  else { const d=readNewElement("s", p.sug); const r=await api("/api/element/create",{...d, measurement:m}); S.pending=null; S.lastArea=null; S.holes=[]; await refresh(); selectElement(r.id); }
+  else { const d=readNewElement("s", p.sug); const r=await api("/api/element/create",{...d, measurement:m}); const more=await saveShapes(d.name, d, m); if(more) toast(`Made ${more+1} elements: ${d.name} and ${more} similar shape${more>1?"s":""}.`, true); S.pending=null; S.lastArea=null; S.holes=[]; await refresh(); selectElement(r.id); }
   if (S.tool==="hole") setTool("area");
 }
-function cancelPending(){ S.pending=null; S.pts=[]; S.holes=[]; if(S.tool==="hole") setTool("area"); renderPanel(); drawOverlay(); }
+// ---------------- measure it for me (F5) ----------------
+let traceTimer=null, traceSeq=0;
+function hoverTrace(p){
+  clearTimeout(traceTimer); const seq=++traceSeq;
+  traceTimer=setTimeout(async()=>{
+    if (S.pending) return;
+    const t0=performance.now(); const r=await api("/api/trace",{sid:S.sid,x:p.x,y:p.y,key:$("#tracekey").value}).catch(()=>null);
+    if (seq!==traceSeq || S.tool!=="trace") return;
+    S.hoverTrace=r; S.traceMs=Math.round(performance.now()-t0);
+    $("#snapinfo").textContent = r ? (r.ok ? `outline found (${S.traceMs} ms)` : r.why) : "";
+    drawOverlay();
+  }, 60);
+}
+async function takeTrace(p){
+  if (S.pending) return;
+  const r=await api("/api/trace",{sid:S.sid,x:p.x,y:p.y,key:$("#tracekey").value});
+  if (!r.ok){ S.hoverTrace=r; drawOverlay(); toast("QTM can't find a closed outline here: "+r.why+". Draw it with Area instead, or pick other lines."); return; }
+  const g=r.rings[0];
+  S.pending={kind:"shape", tool:"area", how:"traced", pts:g.outer.map(q=>({x:q[0],y:q[1]})), holes:g.holes.map(h=>h.map(q=>({x:q[0],y:q[1]}))), rings:r.rings, closed_gaps:r.closed_gaps, key:$("#tracekey").value};
+  S.hoverTrace=null; S.shapes=null; S.tab="element"; renderTabs(); renderPanel(); drawOverlay();
+}
+async function loadStyles(){
+  const r=await api("/api/styles",{sid:S.sid}).catch(()=>null); if(!r) return;
+  $("#tracekey").innerHTML = r.styles.map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join("");
+}
+async function findShapes(){
+  const p=S.pending; const r=await api("/api/similar_shapes",{sid:S.sid, rings:p.rings, key:p.key});
+  S.shapes=r.shapes.map(x=>({...x, tick:!x.same})); S.shapesLeft=r.left_out; renderPanel(); drawOverlay();
+}
+function shapesBox(){
+  if (!S.shapes) return "";
+  const others=S.shapes.map((x,i)=>({...x,i})).filter(x=>!x.same);
+  const lo=Object.entries(S.shapesLeft||{}).map(([k,v])=>`${v} ${k}`).join(", ");
+  const left=lo?`<div class="src">Left out: ${esc(lo)}.</div>`:"";
+  if (!others.length) return `<div class="muted">No other shape of the same size on this sheet.</div>`+left;
+  return `<div class="muted">${others.length} more shape${others.length>1?"s":""} of the same size (numbered on the drawing). Untick any that are not the same element type.</div>${left}`+
+    others.map(x=>`<label style="display:inline-block;margin:2px 8px 2px 0"><input type="checkbox" ${x.tick?"checked":""} onchange="S.shapes[${x.i}].tick=this.checked;drawOverlay();renderPanelKeep()"> ${x.i+1}</label>`).join("");
+}
+async function splitCore(owners){
+  const s=S.sel; const at=s.at;
+  try{ const r=await api("/api/core/split",{sid:S.sid,x:at[0],y:at[1],owners:owners||S.split?.owners});
+    const names=S.split?.names||{}; r.walls.forEach(w=>{ if(!names[w.face]) names[w.face]=w.name; });
+    S.split={...r, at, names, level:S.split?.level??(s.sug?.level?.value||""), height:S.split?.height||"", grade:S.split?.grade||""};
+  }catch(err){ return; }
+  renderPanel(); drawOverlay();
+}
+function splitView(){
+  const sp=S.split, cols={top:"#d62728",bottom:"#1f77b4",left:"#2ca02c",right:"#9467bd"};
+  const corner=(k)=>{ const [a,b]=k.split("-"); return `<div class="row"><label>${k} corner</label><select onchange="S.split.owners['${k}']=this.value;splitCore(S.split.owners)"><option value="${a}" ${sp.owners[k]===a?"selected":""}>${esc(sp.names[a])} owns it</option><option value="${b}" ${sp.owners[k]===b?"selected":""}>${esc(sp.names[b])} owns it</option></select></div>`; };
+  return `<h3>Split the core into walls</h3>
+   <div class="box">Shaft inside ${fmt(sp.inner_mm[0],0)} × ${fmt(sp.inner_mm[1],0)} mm. Each corner belongs to one wall, so nothing is counted twice.
+   <table><tr><th>Wall</th><th>Name</th><th class="num">Length mm</th><th class="num">Thick mm</th><th class="num">Plan m²</th></tr>
+   ${sp.walls.map(w=>`<tr><td><span class="sw" style="background:${cols[w.face]};display:inline-block;width:10px;height:10px"></span> ${w.face}</td><td><input style="width:70px" value="${esc(sp.names[w.face])}" onchange="S.split.names['${w.face}']=this.value;drawOverlay();renderPanelKeepSplit()"></td><td class="num">${fmt(w.length_mm,0)}</td><td class="num">${fmt(w.thickness_mm,0)}</td><td class="num">${fmt(w.area_m2+sp.pieces.filter(p=>p.face===w.face).reduce((a,p)=>a+p.area_m2,0),4)}</td></tr>
+     ${sp.pieces.filter(p=>p.face===w.face).map(p=>`<tr><td></td><td colspan="2" class="src">+ tail/extension ${fmt(p.length_mm,0)} mm (dashed)</td><td class="num src">${fmt(p.thickness_mm,0)}</td><td class="num src">${fmt(p.area_m2,4)}</td></tr>`).join("")}`).join("")}
+   </table>
+   <div class="src">${sp.closes?"✓":"✗"} the walls add up to the whole fill: ${fmt(sp.sum_m2,4)} m² vs ${fmt(sp.region_m2,4)} m²</div></div>
+   <div class="box"><b>Corners</b>${["top-left","top-right","bottom-left","bottom-right"].map(corner).join("")}</div>
+   <div class="box"><b>For every wall</b>
+     <div class="row"><label>Level</label><input id="splevel" value="${esc(sp.level)}"></div>
+     <div class="row"><label>Height (m)</label><input id="spheight" value="${esc(sp.height)}" placeholder="floor to floor, or leave for later"></div>
+     <div class="row"><label>Grade</label><input id="spgrade" value="${esc(sp.grade)}" placeholder="e.g. 40 MPa"></div>
+     <div class="src">Thickness comes from the fill (Provisional until you accept it).</div></div>
+   <div class="row"><button class="primary" onclick="makeWalls()">Make ${sp.walls.length} walls</button><button onclick="S.split=null;renderPanel();drawOverlay()">Cancel</button></div>`;
+}
+window.renderPanelKeepSplit=()=>{ keepSplit(); renderPanel(); };
+function keepSplit(){ if(!$("#splevel")) return; S.split.level=$("#splevel").value; S.split.height=$("#spheight").value; S.split.grade=$("#spgrade").value; }
+async function makeWalls(){
+  keepSplit(); const sp=S.split;
+  const fields={}; if(sp.height) fields.height_m=sp.height; if(sp.grade) fields.grade=sp.grade;
+  const r=await api("/api/core/make",{sid:sp.sid,x:sp.at[0],y:sp.at[1],owners:sp.owners,names:sp.names,level:sp.level,fields,
+    groups:S.state.groups.filter(g=>g.kind==="package").map(g=>g.id)});
+  toast(`Made ${r.ids.length} walls. Check each one's thickness, then confirm.`, true);
+  S.split=null; S.sel=null; await refresh(); S.tab="list"; renderTabs(); renderPanel();
+}
+function startReshape(eid,mid){
+  const e=S.state.elements.find(x=>x.id===eid), m=e.measurements.find(x=>x.id===mid);
+  if (m.sheet_id!==S.sid) showMeasurement(eid,mid);
+  S.reshape={mid, points:m.points.map(p=>({x:p.x,y:p.y})), holes:m.holes, closed:m.kind==="area"}; renderPanel(); drawOverlay();
+  toast("Drag the white squares to move the corners, then press Save the new shape.", true);
+}
+async function saveReshape(){ const r=S.reshape; await api("/api/measure/points",{id:r.mid, points:r.points, holes:r.holes}); S.reshape=null; await refresh(); toast("Reshaped and measured again. Confirm the element again.", true); }
+
+async function saveShapes(name, d, m){ // the ticked similar shapes, one element each
+  const extra=(S.shapes||[]).filter(x=>x.tick&&!x.same); let n=1;
+  for (const sh of extra){ const g=sh.rings[0]; n++;
+    await api("/api/element/create",{...d, name:`${name} (${n})`, measurement:{...m, points:g.outer.map(q=>({x:q[0],y:q[1]})), holes:g.holes.map(h=>h.map(q=>({x:q[0],y:q[1]})))}}); }
+  S.shapes=null; return extra.length;
+}
+function cancelPending(){ S.shapes=null; S.pending=null; S.pts=[]; S.holes=[]; if(S.tool==="hole") setTool("area"); renderPanel(); drawOverlay(); }
 async function saveScale(){
   const p=S.pending.pts; const r=await api("/api/scale/check",{sid:S.sid, written_mm:$("#wmm").value, p1:[p[0].x,p[0].y], p2:[p[1].x,p[1].y], note:$("#wnote").value});
   toast(`Scale of ${S.sheet.number}: ${r.status}. ${r.note}`, r.status!=="Unresolved"); if (r.problems.length) toast(r.problems.join(" "));
@@ -707,7 +827,8 @@ async function refresh(){
 async function startSuggest(){ // pre-fill the new-element form from what is written near a selection
   if (S.sel && S.sel.what!=="text" && !S.sel.sug){ S.sel.sug = await api("/api/suggest",{sid:S.sid,bbox:S.sel.bbox,at:S.sel.at,rings:S.sel.rings}); renderPanel(); }
   if (S.pending?.kind==="shape" && !S.pending.sug){ const xs=S.pending.pts.map(p=>p.x), ys=S.pending.pts.map(p=>p.y);
-    S.pending.sug = await api("/api/suggest",{sid:S.sid,bbox:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]}); renderPanel(); }
+    S.pending.sug = await api("/api/suggest",{sid:S.sid,bbox:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
+      rings: S.pending.tool==="area" ? [{outer:S.pending.pts.map(p=>[p.x,p.y]), holes:(S.pending.holes||[]).map(h=>h.map(p=>[p.x,p.y]))}] : null}); renderPanel(); }
 }
 const _rp = renderPanel; renderPanel = function(){ _rp(); startSuggest(); };
 setTool("select"); refresh(); loadSheets();

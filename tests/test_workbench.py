@@ -231,3 +231,57 @@ def test_at9_1_export_totals_match_the_app(wb, tmp_path):
             s = sum(r[8] for r in rows if r[5] == pkg and r[7] == unit and r[9] == status)
             assert round(s, 4) == round(st["totals"][pkg][status], 4)
     assert "BOQ" in xl.sheetnames and "Reo Detail" in xl.sheetnames and "Questions" in xl.sheetnames
+
+
+# ---------------- track B: measure it for me (F5) ----------------
+@pytest.mark.sample
+@needs_sample
+def test_at5_3_trace_finds_the_outline_in_under_half_a_second(wb):
+    import time
+    sid = _sid(wb, "S6.02")
+    wb.sheets.index(sid)
+    t = time.time()
+    r = wb.sheets.trace(sid, 681, 770)
+    assert r["ok"] and time.time() - t < 0.5
+
+
+@pytest.mark.sample
+@needs_sample
+def test_at5_2_and_at6_0_core_splits_into_four_named_walls_that_add_up(wb):
+    sid = _sid(wb, "S6.02")
+    d = wb.split_core(sid, 681, 770)
+    assert {w["name"] for w in d["walls"]} == {"CW1", "CW2", "CW3", "CW4"}
+    assert d["closes"] and abs(d["sum_m2"] - d["region_m2"]) < 1e-3 * d["region_m2"]
+    assert all(abs(w["thickness_mm"] - 200) <= 5 for w in d["walls"])
+    assert sorted(d["inner_mm"]) == pytest.approx([2100, 2350], abs=5)
+    # AT6.0: give a corner to the other wall: the area moves, the total stays
+    owners = dict(d["owners"])
+    owners["top-left"] = "top" if owners["top-left"] == "left" else "left"
+    e = wb.split_core(sid, 681, 770, owners)
+    assert e["closes"] and e["sum_m2"] == pytest.approx(d["sum_m2"], rel=1e-6)
+    top = lambda x: next(w for w in x["walls"] if w["face"] == "top")["length_mm"]
+    assert abs(top(e) - top(d)) == pytest.approx(199, abs=2)
+
+
+@pytest.mark.sample
+@needs_sample
+def test_at5_4_traced_walls_stay_provisional_and_junctions_are_not_formed(wb):
+    sid = _sid(wb, "S6.02")
+    before = {e["id"] for e in wb.elements()}
+    r = wb.make_walls({"sid": sid, "x": 681, "y": 770, "level": "Level 1", "fields": {"height_m": "3.2", "grade": "40 MPa"}})
+    new = [e for e in wb.elements() if e["id"] in r["ids"] and e["id"] not in before]
+    assert len(new) == 4 and all(e["status"] != "Verified" for e in new)
+    cw1 = next(e for e in new if e["name"] == "CW1")
+    form = next(l for l in cw1["lines"] if l["package"] == "Form")
+    assert "where it meets other walls" in form["sum"]
+    for i in r["ids"]:
+        wb.delete_element(i)
+
+
+@pytest.mark.sample
+@needs_sample
+def test_at5_6_similar_shapes_leave_out_tag_bubbles(wb):
+    sid = _sid(wb, "S6.02")
+    r = wb.sheets.trace(sid, 604, 884)            # inside a tag hexagon
+    s = wb.sheets.similar_shapes(sid, r["rings"])
+    assert s["left_out"].get("labels (tag circles and hexagons)", 0) >= 1

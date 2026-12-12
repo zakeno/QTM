@@ -152,6 +152,18 @@ class Workbench:
                 out["type"] = {"value": last["type"], "source": f"you typed {last['name']} as {last['type']}"}
                 if last["subtype"]:
                     out["subtype"] = {"value": last["subtype"], "source": f"you gave {last['name']} this sub-type"}
+        if rings:
+            # a broad outline (many metres across) is a slab or footing, not the wall or column whose tag sits nearby
+            from shapely.geometry import Polygon
+            k = self.sheets.scale(sid)[0]
+            polys = [Polygon(r["outer"], r["holes"]) for r in rings]
+            a, p = sum(x.area for x in polys), sum(x.length for x in polys)
+            if k and p and 2 * a / p * k >= 1500 and a * (k / 1000) ** 2 >= 4 and \
+                    out.get("type", {}).get("value") not in ("slab", "footing", "pad", "pile cap", "lid"):
+                lvl = out.get("level", {}).get("value") or ""
+                out.pop("subtype", None)
+                out["name"] = {"value": f"Slab {lvl}".strip(), "source": "the outline is several metres across, so QTM took it for a slab"}
+                out["type"] = {"value": "slab", "source": f"outline {a * (k / 1000) ** 2:.1f} m2, far wider than a wall or column"}
         return out
 
     def create_element(self, d: dict) -> dict:
@@ -327,6 +339,90 @@ class Workbench:
                          scale_note=(m["scale_note"] or "") + f"; set to the written {m['written_mm']:,.0f} mm by {OPERATOR} (drawn x {k:.4f})")
         return {"ok": True}
 
+    # ---------- measure it for me (F5) ----------
+    def split_core(self, sid: int, x: float, y: float, owners: dict | None = None, seed=None) -> dict:
+        """A core's wall fill split into walls, named from the tags beside each face."""
+        from shapely.geometry import Point, Polygon
+        from .trace import walls_of_core
+        hit = self.sheets.pick(sid, x, y, 2)
+        if not hit or hit["what"] != "fill":
+            raise ValueError("click on the wall fill of a core")
+        ring = next((r for r in hit["rings"] if r["holes"]), None)
+        if ring is None:
+            raise ValueError("this fill does not go round a shaft; trace or measure its walls one by one")
+        region = Polygon(ring["outer"], ring["holes"])
+        if seed is None:
+            hole = max((Polygon(h) for h in ring["holes"]), key=lambda h: h.area)
+            seed = hole.representative_point().coords[0]
+        res = walls_of_core(region, seed, owners)
+        k = self.sheets.scale(sid)[0]
+        if not k:
+            raise ValueError("this sheet has no usable scale")
+        out = {"sid": sid, "owners": res["owners"], "closes": res["closes"],
+               "region_m2": res["region_area_pt2"] * (k / 1000) ** 2, "sum_m2": res["sum_area_pt2"] * (k / 1000) ** 2,
+               "inner_mm": [round((res["inner"][2] - res["inner"][0]) * k, 1), round((res["inner"][3] - res["inner"][1]) * k, 1)],
+               "walls": [], "pieces": []}
+        ix0, iy0, ix1, iy1 = res["inner"]
+        mids = {"top": ((ix0 + ix1) / 2, iy0), "bottom": ((ix0 + ix1) / 2, iy1), "left": (ix0, (iy0 + iy1) / 2), "right": (ix1, (iy0 + iy1) / 2)}
+        tags = [w for w in self.sheets.nearby_tags(sid, list(region.bounds), 30) if MARK.match(w["text"].strip().upper())]
+        used = set()
+        for f, w in res["walls"].items():
+            mx, my = mids[f]
+            near = sorted(tags, key=lambda t: math.hypot((t["bbox"][0] + t["bbox"][2]) / 2 - mx, (t["bbox"][1] + t["bbox"][3]) / 2 - my))
+            name = next((t["text"].strip().upper() for t in near if t["text"] not in used), f"wall {f}")
+            used.add(name)
+            out["walls"].append({"face": f, "name": name, "length_mm": round(w["length_pt"] * k, 1),
+                                 "thickness_mm": round(w["thickness_pt"] * k, 1), "owns": w["owns"],
+                                 "area_m2": w["geom"].area * (k / 1000) ** 2, "rings": rings_of_geom(w["geom"])})
+        for p in res["pieces"]:
+            out["pieces"].append({"face": p["face"], "length_mm": round(p["length_pt"] * k, 1),
+                                  "thickness_mm": round(p["thickness_pt"] * k, 1),
+                                  "area_m2": p["geom"].area * (k / 1000) ** 2, "rings": rings_of_geom(p["geom"])})
+        return out
+
+    def make_walls(self, d: dict) -> dict:
+        """Make the walls of a split core: one element per wall, its tails and extensions as extra plan areas."""
+        prop = self.split_core(int(d["sid"]), float(d["x"]), float(d["y"]), d.get("owners"))
+        names = d.get("names") or {}
+        level = d.get("level")
+        common = {k: v for k, v in (d.get("fields") or {}).items() if v not in (None, "")}
+        ids = []
+        with self.job.change(f"split the core on {self.sheets.sheet(prop['sid'])['drawing_number']} into walls") as c:
+            for w in prop["walls"]:
+                name = names.get(w["face"]) or w["name"]
+                fields = {"thickness_mm": {"value": int(round(w["thickness_mm"] / 5) * 5), "status": "Provisional",
+                                           "source": f"wall fill measured {w['thickness_mm']:.0f} mm wide"},
+                          **{k: {"value": v, "status": "Verified", "source": f"typed by {OPERATOR}"} for k, v in common.items()}}
+                eid = c.insert("elements", name=name, type="wall", subtype=d.get("subtype") or "core wall", level=level,
+                               zone=None, fields_json=json.dumps(fields), created_at=now(), updated_at=now())
+                ids.append(eid)
+                own = ", ".join(w["owns"]) or "no corners"
+                for r in w["rings"]:
+                    self._add_measurement(c, eid, {"kind": "area", "sheet_id": prop["sid"], "role": "plan", "how": "traced",
+                                                   "points": [{"x": a, "y": b} for a, b in r["outer"]],
+                                                   "holes": [[{"x": a, "y": b} for a, b in h] for h in r["holes"]]})
+                for p in [p for p in prop["pieces"] if p["face"] == w["face"]]:
+                    for r in p["rings"]:
+                        self._add_measurement(c, eid, {"kind": "area", "sheet_id": prop["sid"], "role": "plan", "how": "traced",
+                                                       "points": [{"x": a, "y": b} for a, b in r["outer"]], "holes": []})
+                for g in d.get("groups") or []:
+                    c.insert("element_groups", element_id=eid, group_id=int(g))
+        return {"ok": True, "ids": ids, "closes": prop["closes"]}
+
+    def update_points(self, mid: int, points: list, holes: list | None = None) -> dict:
+        """Zahoor reshaped an outline: measure it again; the element must be confirmed again."""
+        m = self.job.row("measurements", mid)
+        el = self.job.row("elements", m["element_id"])
+        sid = self._sid(m["file_sha256"], m["page_index"])
+        row = self._measure(sid, m["kind"], points, holes if holes is not None else json.loads(m["holes_json"]), m["role"],
+                            "reshaped", m["written_mm"])
+        with self.job.change(f"{el['name']}: reshape the {m['kind']} on {m['sheet']}") as c:
+            c.update("measurements", mid, points_json=row["points_json"], holes_json=row["holes_json"], length_m=row["length_m"],
+                     area_m2=row["area_m2"], perimeter_m=row["perimeter_m"], how="reshaped")
+            if el["confirmed_at"]:
+                c.update("elements", el["id"], confirmed_at=None, confirmed_by=None)
+        return {"ok": True}
+
     # ---------- groups (F3a) ----------
     def add_group(self, name: str) -> dict:
         name = name.strip()
@@ -430,6 +526,14 @@ class Workbench:
                 m["cutouts_m2"] = [_area(h) * k2 for h in m["holes"]]
             m["status"] = status
             out.append(m)
+        # AT5.4: a traced outline is Verified only when a key length on that sheet agrees with a written figure
+        for m in out:
+            if m["how"] in ("traced", "reshaped") and m["kind"] != "typed":
+                ok = any((x.get("check") or {}).get("ok") and x["sheet"] == m["sheet"] for x in out)
+                if not ok:
+                    m["status"] = weakest(m["status"], "Provisional")
+                    m["issues"].append(f"{m['how']} outline: draw a line on one of its edges with the written "
+                                       f"figure from the drawing; when they agree it becomes Verified")
         return out
 
     def _newer_revision(self, m) -> str | None:
@@ -449,6 +553,11 @@ class Workbench:
         el = dict(el)
         el["fields"] = json.loads(el["fields_json"])
         ms = self._live_measurements(el["id"])
+        abut = getattr(self, "_abut", None)
+        if abut is None:
+            abut = self._wall_junctions()
+        for m in ms:
+            m["junction_m"] = abut.get(m["id"], 0.0)
         calc = element_quantities(el, ms, rules)
         need, prov = [], []
         for f in self.library.fields_for(el["type"], el["subtype"]):
@@ -490,7 +599,38 @@ class Workbench:
 
     def elements(self) -> list[dict]:
         rules = self.rules()
-        return [self.element_info(e, rules) for e in self.job.rows("elements")]
+        self._abut = self._wall_junctions()
+        try:
+            return [self.element_info(e, rules) for e in self.job.rows("elements")]
+        finally:
+            self._abut = None
+
+    def _wall_junctions(self) -> dict:
+        """For each wall plan outline: how much of its perimeter (m) is a junction with another wall on the
+        same sheet. Junctions are not formed, so they come off the wall's formwork."""
+        from shapely.geometry import Polygon
+        from shapely.ops import unary_union
+        walls = {e["id"] for e in self.job.rows("elements") if e["type"] == "wall"}
+        ms = [m for m in self.job.rows("measurements") if m["element_id"] in walls and m["kind"] == "area"
+              and m["role"] == "plan" and m["mm_per_pt"]]
+        polys = {}
+        for m in ms:
+            pts = [(p["x"], p["y"]) for p in json.loads(m["points_json"])]
+            holes = [[(p["x"], p["y"]) for p in h] for h in json.loads(m["holes_json"])]
+            try:
+                polys[m["id"]] = (m, Polygon(pts, holes).buffer(0))
+            except Exception:
+                continue
+        out = {}
+        for mid, (m, g) in polys.items():
+            others = [h for oid, (om, h) in polys.items() if oid != mid and om["element_id"] != m["element_id"]
+                      and om["file_sha256"] == m["file_sha256"] and om["page_index"] == m["page_index"]]
+            if not others:
+                continue
+            shared = g.boundary.intersection(unary_union(others).buffer(0.05)).length
+            if shared > 0.01:
+                out[mid] = shared * m["mm_per_pt"] / 1000
+        return out
 
     def state(self) -> dict:
         els = self.elements()
@@ -526,6 +666,11 @@ def _totals(els: list[dict], package: str | None = None) -> dict:
         row["all"] = round(sum(row.values()), 4)
         out[p] = {"unit": unit, **row}
     return out
+
+
+def rings_of_geom(g):
+    from .sheets import rings_of
+    return rings_of(g)
 
 
 def _inside(rings, x, y) -> bool:

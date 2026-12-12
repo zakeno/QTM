@@ -104,8 +104,14 @@ def element_quantities(el: dict, ms: list[dict], rules: dict) -> Calc:
         elif plans:
             c.add("Pour", "concrete", "m3", area * h, f"plan area {a_txt} m2 x height {h:.3f} m = {area * h:.4f} m3",
                   weakest(mstat, hs))
-            c.add("Form", "faces and ends", "m2", perim * h, f"plan perimeter {f3(perim)} m x height {h:.3f} m = {perim * h:.4f} m2",
-                  weakest(mstat, hs))
+            junction = sum(m.get("junction_m") or 0 for m in plans)
+            if junction > 0:
+                c.add("Form", "faces and ends", "m2", (perim - junction) * h,
+                      f"(plan perimeter {f3(perim)} m less {f3(junction)} m where it meets other walls) x height {h:.3f} m"
+                      f" = {(perim - junction) * h:.4f} m2", weakest(mstat, hs))
+            else:
+                c.add("Form", "faces and ends", "m2", perim * h, f"plan perimeter {f3(perim)} m x height {h:.3f} m = {perim * h:.4f} m2",
+                      weakest(mstat, hs))
         elif lengths and th is not None:
             c.add("Pour", "concrete", "m3", length * th * h,
                   f"{l_txt} m x {th:.3f} m x {h:.3f} m = {length * th * h:.4f} m3", weakest(mstat, ts, hs))

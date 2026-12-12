@@ -122,6 +122,8 @@ class SheetIndex:
     line_tree: STRtree | None = None
     regions: dict = field(default_factory=dict)      # fill colour -> list of joined polygons
     snapper: object = None
+    letters: set = field(default_factory=set)
+    tracer: object = None
 
 
 class Sheets:
@@ -130,6 +132,7 @@ class Sheets:
         self.alphabet_path = alphabet_path
         self.cache_dir = Path(cache_dir)
         self._lock = threading.RLock()
+        self._building: dict[int, threading.Lock] = {}
         self._docs: dict[int, pymupdf.Document] = {}
         self._dl: dict[int, pymupdf.DisplayList] = {}
         self._tiles: OrderedDict = OrderedDict()
@@ -285,9 +288,26 @@ class Sheets:
 
     # ---------- what is drawn ----------
     def index(self, sid: int) -> SheetIndex:
+        """Vectors of a sheet, built once. Other requests for the same sheet wait for the one build."""
         with self._lock:
             if sid in self._index:
                 return self._index[sid]
+            build = self._building.setdefault(sid, threading.Lock())
+        with build:
+            with self._lock:
+                if sid in self._index:
+                    return self._index[sid]
+            ix = self._build_index(sid)
+            ix.tracer = None
+            from .trace import Tracer
+            ix.tracer = Tracer(ix)
+            ix.tracer.net("solid")                     # warm: the first hover of the trace tool is instant
+            with self._lock:
+                self._index[sid] = ix
+            return ix
+
+    def _build_index(self, sid: int) -> SheetIndex:
+        with self._lock:
             s, page = self.page(sid)
             paths = extract_paths(page)
         ix = SheetIndex(paths=paths)
@@ -326,9 +346,8 @@ class Sheets:
                 if p.kind == "s" and all(it.op == "l" for it in p.items):
                     if len(tree.query(sbox(*p.bbox), predicate="within")):
                         letters.add(i)
+        ix.letters = letters
         ix.snapper = Snapper([p for i, p in enumerate(paths) if i not in letters])
-        with self._lock:
-            self._index[sid] = ix
         return ix
 
     def _region(self, ix: SheetIndex, i_fill: int):
@@ -421,6 +440,49 @@ class Sheets:
                 wb = w["bbox"]
                 if 0 <= wb[0] - b[2] <= 40 and abs((wb[1] + wb[3]) / 2 - (b[1] + b[3]) / 2) <= 12:
                     return "legend"
+        return None
+
+    def tracer(self, sid: int):
+        from .trace import Tracer
+        ix = self.index(sid)
+        if ix.tracer is None:
+            ix.tracer = Tracer(ix)
+        return ix.tracer
+
+    def trace(self, sid: int, x: float, y: float, key: str = "solid") -> dict:
+        s = self.sheet(sid)
+        return self.tracer(sid).trace_inside(x, y, key, s["width_pt"] * s["height_pt"])
+
+    def line_styles(self, sid: int) -> list[dict]:
+        from .trace import line_styles
+        return [{"key": "solid", "label": "all solid lines", "count": None}] + line_styles(self.index(sid))[:10]
+
+    def similar_shapes(self, sid: int, rings: list[dict], key: str = "solid", tol: float = 0.02) -> dict:
+        """Closed shapes on the sheet with the same size as a traced one (same area and sides within 2%)."""
+        from shapely.geometry import Polygon
+        g = Polygon(rings[0]["outer"], rings[0]["holes"])
+        w, h = g.bounds[2] - g.bounds[0], g.bounds[3] - g.bounds[1]
+        net = self.tracer(sid).net(key)
+        out, left_out = [], {}
+        for f in net["faces"]:
+            fw, fh = f.bounds[2] - f.bounds[0], f.bounds[3] - f.bounds[1]
+            if abs(f.area - g.area) <= tol * g.area and sorted([fw, fh]) == sorted([fw, fh]) and \
+                    abs(min(fw, fh) - min(w, h)) <= tol * min(w, h) + 0.2 and abs(max(fw, fh) - max(w, h)) <= tol * max(w, h) + 0.2:
+                why = self._not_drawing(sid, f.bounds) or self._tag_bubble(sid, f)
+                if why:
+                    left_out[why] = left_out.get(why, 0) + 1
+                    continue
+                out.append({"rings": rings_of(f), "bbox": list(f.bounds), "same": f.equals_exact(g, 0.05)})
+        return {"shapes": out, "left_out": left_out}
+
+    def _tag_bubble(self, sid: int, f) -> str | None:
+        """A small closed shape round a word (a column tag circle, a slab-thickness hexagon) is a label, not concrete."""
+        from shapely.geometry import box as sbox
+        for w in self.index(sid).words:
+            b = w["bbox"]
+            wb = sbox(*b)
+            if f.contains(wb.centroid) and wb.area > 0.08 * f.area:
+                return "labels (tag circles and hexagons)"
         return None
 
     def nearby_tags(self, sid: int, bbox, reach: float = 25.0) -> list[dict]:
