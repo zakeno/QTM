@@ -44,6 +44,9 @@ class Workbench:
         self.job = Job(self.work_dir / "workbench_job.sqlite")
         self.library = Library(self.work_dir / "library.json")
         self.sheets = Sheets(db_path, alphabet, self.work_dir / "cache")
+        from .finder import SheetWords
+        self.words = SheetWords(self.sheets, self.work_dir / "cache")
+        self.words_loading = ""
         self.pdfs = pdfs
         self.loading = "starting"
         self.notes: list[str] = []
@@ -63,6 +66,7 @@ class Workbench:
                     self.notes.append(f"levels not read: {e}")
                 finally:
                     self.rules_loading = ""
+            self._read_all_words()
             if not self.job.meta("rules_read"):
                 self.rules_loading = "reading the general notes"
                 try:
@@ -263,6 +267,26 @@ class Workbench:
                              status="Provisional", source="AS/NZS 4671 nominal mass", at=now())
         self.job.set_meta("rules_read", now())
         return {"ok": True, "sheets": [s["number"] for s in pick], "added": added}
+
+    # ---------- which sheets carry information about a type ----------
+    def _read_all_words(self):
+        rows = self.sheets.list(self.shas())
+        try:
+            for i, s in enumerate(rows):
+                self.words_loading = f"reading the words on every sheet ({i + 1} of {len(rows)})"
+                try:
+                    self.words.words(s["id"])
+                except Exception:
+                    pass
+        finally:
+            self.words_loading = ""
+
+    def find_sheets(self, type_: str) -> dict:
+        from .finder import find_sheets
+        rows = self.sheets.list(self.shas())
+        res = find_sheets(rows, self.words.words, type_)
+        res["reading"] = self.words_loading
+        return res
 
     # ---------- levels and heights (F12) ----------
     def read_levels(self, progress=None) -> dict:
@@ -1043,7 +1067,7 @@ class Workbench:
                                 "no grade yet" if not grades and ids else None)
         return {"loading": self.loading, "notes": self.notes, "types": self.library.types(), "groups": groups,
                 "elements": els, "totals": _totals(els), "undo": self.job.can(),
-                "rules": self.rule_list(), "rules_loading": getattr(self, "rules_loading", ""),
+                "rules": self.rule_list(), "rules_loading": getattr(self, "rules_loading", "") or self.words_loading,
                 "questions": sum(1 for e in els if e["status"] != "Verified"),
                 "metrics": self.metrics()}
 

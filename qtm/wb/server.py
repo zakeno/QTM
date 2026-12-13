@@ -54,6 +54,7 @@ def make_handler(wb: Workbench, dev_page: Path | None = None):
             "/api/group/add": lambda b: wb.add_group(b["name"], b.get("kind") or "custom"),
             "/api/group/kind": lambda b: wb.set_group_kind(e(b), b["kind"]),
             "/api/pour/split": lambda b: wb.split_pour(e(b), int(b["mid"]), b["points"]),
+            "/api/find_sheets": lambda b: wb.find_sheets(b["type"]),
             "/api/element/split": lambda b: wb.split_element(e(b), int(b["mid"]), b["points"]),
             "/api/group/rename": lambda b: wb.rename_group(e(b), b["name"]),
             "/api/group/delete": lambda b: wb.delete_group(e(b)),

@@ -446,3 +446,14 @@ def test_split_an_element_into_parts_with_their_own_types(wb):
     wb.update_element(out["ids"][1], {"subtype": "transfer slab"})
     assert next(e for e in wb.elements() if e["id"] == out["ids"][1])["subtype"] == "transfer slab"
     assert not [gr for gr in wb.state()["groups"] if gr["kind"] == "pour" and gr["name"].startswith("SL1")]
+
+
+@pytest.mark.sample
+@needs_sample
+def test_sheets_for_walls_lists_plans_elevations_and_details(wb):
+    r = wb.find_sheets("wall")
+    got = {x["number"]: x for x in r["sheets"]}
+    for n in ("S4.01", "S4.02", "S4.03", "S4.10", "S6.01", "S6.02"):
+        assert n in got, n
+    assert got["S4.01"]["kind"] == "elevation" and any("CW1" in w for w in got["S4.01"]["why"])
+    assert got["S4.10"]["kind"] == "detail"
