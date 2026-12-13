@@ -47,6 +47,9 @@ class Workbench:
         from .finder import SheetWords
         self.words = SheetWords(self.sheets, self.work_dir / "cache")
         self.words_loading = ""
+        from .grids import Grids
+        self.grids = Grids(self.sheets, self.work_dir / "cache")
+        self.grids_loading = ""
         self.pdfs = pdfs
         self.loading = "starting"
         self.notes: list[str] = []
@@ -67,6 +70,7 @@ class Workbench:
                 finally:
                     self.rules_loading = ""
             self._read_all_words()
+            self._read_all_grids()
             if not self.job.meta("rules_read"):
                 self.rules_loading = "reading the general notes"
                 try:
@@ -281,6 +285,113 @@ class Workbench:
         finally:
             self.words_loading = ""
 
+    # ---------- grid lines (locating elements) ----------
+    def _structural(self):
+        return [s for s in self.sheets.list(self.shas()) if s.get("role") != "architectural"]
+
+    def _read_all_grids(self):
+        rows = self._structural()
+        try:
+            for i, s in enumerate(rows):
+                self.grids_loading = f"reading the grid lines ({i + 1} of {len(rows)})"
+                try:
+                    self.grids.get(s["id"], keep_index=False)
+                except Exception:
+                    pass
+        finally:
+            self.grids_loading = ""
+
+    def sheet_grids(self, sid: int) -> dict:
+        return self.grids.get(sid)
+
+    def grid_register(self) -> dict:
+        """Every sheet's grid, and whether the plans agree with each other."""
+        from .grids import compare
+        per, ks, rows = {}, {}, []
+        for s in self._structural():
+            g = self.grids.cached(s["id"])
+            if not g:
+                continue
+            rows.append({"sid": s["id"], "sheet": s["number"], "title": s["title"],
+                         "grids": [x["label"] for x in g["grids"]], "shown": g.get("shown", [])})
+            if g["grids"]:
+                per[s["number"]] = g["grids"]
+                ks[s["number"]] = g.get("mm_per_pt")
+        return {"sheets": rows, "issues": compare(per, ks), "reading": self.grids_loading}
+
+    def goto_grid(self, sid: int, text: str) -> dict:
+        from .grids import locate
+        g = self.grids.get(sid)
+        if not g["grids"]:
+            raise ValueError(f"QTM found no grid lines on {g.get('sheet', 'this sheet')}")
+        return {"bbox": locate(g["grids"], text)}
+
+    def grid_of(self, sid: int, geom) -> dict:
+        from .grids import address
+        g = self.grids.cached(sid)
+        if not g or not g["grids"]:
+            return {"text": "", "parts": {}, "detail": {}}
+        return address(g["grids"], geom, g.get("mm_per_pt"))
+
+    def related_sheets(self, parts: dict, exclude: str | None = None, mark: str | None = None) -> list[dict]:
+        """Sections, elevations and details that show the same grid lines (or carry the element's mark)."""
+        from .finder import kind_of
+        want = set()
+        for fam, t in parts.items():
+            want |= set(re.split(r"[–\-]", re.sub(r"[+−]\d.*$", "", t)))
+        want.discard("")
+        out = []
+        for s in self._structural():
+            if s["number"] == exclude:
+                continue
+            g = self.grids.cached(s["id"])
+            kind = kind_of(s["title"])
+            if kind == "plan":
+                continue
+            shown = set((g or {}).get("shown", []))
+            hit = sorted(want & shown)
+            has_mark = False
+            if mark:
+                try:
+                    has_mark = any(w["text"].strip().upper().replace("I?", "H") == mark.upper() for w in self.words.words(s["id"]))
+                except Exception:
+                    has_mark = False
+            if (want and len(hit) == len(want)) or has_mark:
+                out.append({"sid": s["id"], "sheet": s["number"], "title": s["title"], "kind": kind,
+                            "why": ("shows grids " + ", ".join(hit) if hit else "") +
+                                   (("; " if hit else "") + f"has {mark} written on it" if has_mark else "")})
+        return out[:12]
+
+    def _mark_places(self, mark: str) -> list[dict]:
+        c = getattr(self, "_mark_cache", None)
+        if c is None:
+            c = self._mark_cache = {}
+        if mark not in c:
+            if self.words_loading or self.grids_loading:
+                return []                       # still reading: don't cache a half answer
+            c[mark] = self.locate_mark(mark)
+        return c[mark]
+
+    def locate_mark(self, mark: str) -> list[dict]:
+        """Where a mark (CW2, C12) is written on the plans, with the grid address of each place."""
+        from shapely.geometry import box as sbox
+        from .finder import kind_of
+        out = []
+        m = mark.strip().upper()
+        for s in self._structural():
+            if kind_of(s["title"]) != "plan":
+                continue
+            try:
+                ws = self.words.words(s["id"])
+            except Exception:
+                continue
+            for w in ws:
+                if w["text"].strip().upper().replace("I?", "H") == m:
+                    a = self.grid_of(s["id"], sbox(*w["bbox"]))
+                    out.append({"sid": s["id"], "sheet": s["number"], "title": s["title"], "bbox": w["bbox"],
+                                "grid": a["text"]})
+        return out
+
     def find_sheets(self, type_: str) -> dict:
         from .finder import find_sheets
         rows = self.sheets.list(self.shas())
@@ -448,7 +559,49 @@ class Workbench:
                 out.pop("subtype", None)
                 out["name"] = {"value": f"Slab {lvl}".strip(), "source": "the outline is several metres across, so QTM took it for a slab"}
                 out["type"] = {"value": "slab", "source": f"outline {a * (k / 1000) ** 2:.1f} m2, far wider than a wall or column"}
+        # where it is, in grid terms
+        from shapely.geometry import Polygon, box as sbox
+        try:
+            geom = sbox(*bbox)
+            if rings:
+                geom = Polygon(rings[0]["outer"], rings[0]["holes"]).buffer(0)
+            g = self.grid_of(sid, geom)
+            if g["text"]:
+                out["grid"] = {"value": g["text"], "detail": g["detail"], "source": f"grid lines of {s['drawing_number']}"}
+        except Exception:
+            pass
+        # is it already in the list? (an element measured here on this sheet)
+        try:
+            out["existing"] = self._elements_at(sid, sbox(*bbox))
+        except Exception:
+            out["existing"] = []
+        t = out.get("type", {}).get("value")
+        bits = [f"a {t}" if t else "something QTM can't name yet",
+                out["name"]["value"] if "name" in out and t != "slab" else "",
+                f"on {out['level']['value']}" if "level" in out else "",
+                f"at {out['grid']['value']}" if "grid" in out else ""]
+        out["says"] = "This looks like " + " ".join(b for b in bits if b) + "."
         return out
+
+    def _elements_at(self, sid: int, geom) -> list[dict]:
+        from shapely.geometry import Polygon
+        s = self.sheets.sheet(sid)
+        hits = {}
+        for m in self.job.rows("measurements"):
+            if m.get("deleted") or m["file_sha256"] != s["sha256"] or m["page_index"] != s["page_index"]:
+                continue
+            pts = [(p["x"], p["y"]) for p in json.loads(m["points_json"])]
+            if m["kind"] != "area" or len(pts) < 3:
+                continue
+            try:
+                pg = Polygon(pts).buffer(0)
+            except Exception:
+                continue
+            inter = pg.intersection(geom).area
+            if inter > 0.5 * min(pg.area, geom.area or 1):
+                hits[m["element_id"]] = m["id"]
+        els = {e["id"]: e for e in self.job.rows("elements")}
+        return [{"id": i, "name": els[i]["name"], "type": els[i]["type"], "mid": mid} for i, mid in hits.items() if i in els]
 
     def create_element(self, d: dict) -> dict:
         type_ = d.get("type") or "other"
@@ -967,6 +1120,8 @@ class Workbench:
         for m in ms:
             m["junction_m"] = abut.get(m["id"], 0.0)
         calc = element_quantities(el, ms, rules)
+        grid = self._element_grid(ms)
+        hint = None
         need, prov = [], []
         for f in self.library.fields_for(el["type"], el["subtype"]):
             v = el["fields"].get(f["key"])
@@ -987,7 +1142,15 @@ class Workbench:
                 else:
                     prov.append(f"accept its {f['label'].lower()} {v['value']} ({v.get('source', '')})")
         if not ms and el["type"] not in ("pile", "column", "opening"):
-            need.append("measure it on a drawing")
+            mm = re.match(r"^([A-Z]{1,4}\d{1,3}[A-Z]?)\b", (el["name"] or "").upper())
+            seen = self._mark_places(mm.group(1)) if mm else []
+            seen = [t for t in seen if not el["level"] or (el["level"] or "").upper() in (t["title"] or "").upper()] or seen
+            if seen:
+                t = hint = seen[0]
+                need.append(f"measure it on a drawing: {mm.group(1)} is written at {t['grid'] or 'a spot'} on {t['sheet']}"
+                            " (press Show me, then click its outline)")
+            else:
+                need.append("measure it on a drawing")
         blocking = list(dict.fromkeys(need + [i for i in calc.issues
                                               if not any(i.split(" and ")[0] in n or n in i for n in need)]))
         m_issues = [i for m in ms for i in m["issues"]]
@@ -1011,7 +1174,38 @@ class Workbench:
                 "blocking": blocking, "groups": groups, "confirmed": confirmed,
                 "rules_used": {k: {"value": rules[k][0] if k in rules else None, "status": rules[k][1] if k in rules else "Unresolved",
                                    "source": rules.src(k)} for k in sorted(rules.used)},
-                "bars": calc.bars}
+                "bars": calc.bars, "grid": grid, "hint": hint}
+
+    def _element_grid(self, ms) -> dict:
+        """Grid address of an element: from its plan outline (or its first measurement with a grid)."""
+        from shapely.geometry import LineString, MultiPoint, Polygon
+        order = sorted(ms, key=lambda m: (m["role"] != "plan", m["id"]))
+        for m in order:
+            sid = self._sid(m["file_sha256"], m["page_index"])
+            if sid is None or not (self.grids.cached(sid) or {}).get("grids"):
+                continue
+            pts = [(p["x"], p["y"]) for p in json.loads(m["points_json"])]
+            try:
+                geom = Polygon(pts) if m["kind"] == "area" and len(pts) >= 3 else \
+                    LineString(pts) if len(pts) >= 2 and m["kind"] != "count" else MultiPoint(pts)
+            except Exception:
+                continue
+            a = self.grid_of(sid, geom)
+            if a["text"]:
+                return {**a, "sheet": m.get("sheet"), "sid": sid}
+        return {"text": "", "parts": {}, "detail": {}}
+
+    def element_where(self, eid: int) -> dict:
+        """Where an element is: grid address, the plans its mark is written on, and the sections,
+        elevations and details that show the same grid lines."""
+        el = next(e for e in self.job.rows("elements") if e["id"] == eid)
+        ms = self._live_measurements(eid)
+        g = self._element_grid(ms)
+        mm = re.match(r"^([A-Z]{1,4}\d{1,3}[A-Z]?)\b", (el["name"] or "").upper())
+        mark = mm.group(1) if mm else None
+        tagged = self.locate_mark(mark) if mark else []
+        return {"grid": g, "tagged": tagged,
+                "related": self.related_sheets(g.get("parts", {}), exclude=g.get("sheet"), mark=mark)}
 
     def elements(self) -> list[dict]:
         self._abut = self._wall_junctions()
@@ -1067,7 +1261,7 @@ class Workbench:
                                 "no grade yet" if not grades and ids else None)
         return {"loading": self.loading, "notes": self.notes, "types": self.library.types(), "groups": groups,
                 "elements": els, "totals": _totals(els), "undo": self.job.can(),
-                "rules": self.rule_list(), "rules_loading": getattr(self, "rules_loading", "") or self.words_loading,
+                "rules": self.rule_list(), "rules_loading": getattr(self, "rules_loading", "") or self.words_loading or self.grids_loading,
                 "questions": sum(1 for e in els if e["status"] != "Verified"),
                 "metrics": self.metrics()}
 

@@ -124,6 +124,7 @@ class SheetIndex:
     snapper: object = None
     letters: set = field(default_factory=set)
     tracer: object = None
+    single: list = field(default_factory=list)
 
 
 class Sheets:
@@ -334,6 +335,7 @@ class Sheets:
                     self._alphabet = Alphabet.load(Path(self.alphabet_path))
                 words = read_words(words, self._alphabet)
             ix.words += [{"text": w.text, "bbox": list(w.bbox), "kind": "stroke text"} for w in words if len(w.glyphs) >= 2]
+            ix.single = [{"text": w.text, "bbox": list(w.bbox), "kind": "stroke glyph"} for w in words if len(w.glyphs) == 1]
             text_boxes = [w.bbox for w in words if len(w.glyphs) >= 2]
         except Exception:                                     # no stroke text on this sheet
             text_boxes = []

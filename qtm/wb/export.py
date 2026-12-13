@@ -55,7 +55,7 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
 
     # ---------- Detail: one row per quantity line ----------
     head = ["Element", "Type", "Sub-type", "Level", "Zone", "Package", "Item", "Unit", "Quantity", "Status",
-            "Working", "Sheets and revisions", "Drawing files", "How measured", "Confirmed by", "Confirmed at", "Grade", "Rules used (value, status, source)"]
+            "Working", "Sheets and revisions", "Drawing files", "How measured", "Confirmed by", "Confirmed at", "Grade", "Rules used (value, status, source)", "Grid location"]
     detail.append(head)
     for c in detail[1]:
         c.fill, c.font = NAVY, WHITE_B
@@ -69,9 +69,10 @@ def export(state: dict, job_title: str, path: Path, sheets_used: list[str]) -> P
         for l in e["lines"]:
             detail.append([e["name"], e["type"], e["subtype"] or "", e["level"] or "", e["zone"] or "", l["package"],
                            l["what"], l["unit"], l["qty"], e["status"], l["sum"], "; ".join(srcs), "; ".join(files),
-                           "; ".join(how), e["confirmed_by"] or "", e["confirmed_at"] or "", grade, ru])
+                           "; ".join(how), e["confirmed_by"] or "", e["confirmed_at"] or "", grade, ru,
+                           ((e.get("grid") or {}).get("text") or "") + (f" on {e['grid']['sheet']}" if (e.get("grid") or {}).get("sheet") else "")])
     n_detail = detail.max_row
-    for col, w in zip("ABCDEFGHIJKLMNOPQR", (16, 12, 14, 14, 10, 9, 26, 6, 12, 12, 60, 30, 16, 22, 12, 18, 8, 80)):
+    for col, w in zip("ABCDEFGHIJKLMNOPQRS", (16, 12, 14, 14, 10, 9, 26, 6, 12, 12, 60, 30, 16, 22, 12, 18, 8, 80, 22)):
         detail.column_dimensions[col].width = w
     detail.freeze_panes = "A2"
     rng = lambda col: f"Detail!${col}$2:${col}${max(n_detail, 2)}"

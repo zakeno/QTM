@@ -75,11 +75,14 @@ tr.sub td{background:#f3f5f9;font-weight:600}
 .todo.u{border-color:#c62828;background:#fdeeee}
 #loading{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:15px;color:#fff;z-index:4}
 .kbd{font-family:ui-monospace,Menlo,monospace;background:#eef0f4;border:1px solid #d5d9e0;border-radius:3px;padding:0 4px;font-size:11px}
+.think{background:#e3f2fd;border-color:#64b5f6}.think .says{font-size:14px;font-weight:600;margin-bottom:4px}
+.chipbtn{font-size:11px;padding:1px 7px;border-radius:10px}.gridtag{background:#0277bd;color:#fff;border-radius:4px;padding:1px 6px;font-weight:600}
+.gridbar input{font-size:12px}
 </style>
 </head>
 <body>
 <div id="top">
-  <b>QTM workbench</b> <span style="font-size:11px;opacity:.7">milestone 2</span>
+  <b>QTM workbench</b> <span style="font-size:11px;opacity:.7">milestone 2 · grids</span>
   <button id="undo" title="Undo (Cmd+Z)">↶ Undo</button>
   <button id="redo" title="Redo (Shift+Cmd+Z)">↷ Redo</button>
   <button id="export" title="Write the Excel file">Export to Excel</button>
@@ -115,6 +118,9 @@ tr.sub td{background:#f3f5f9;font-weight:600}
       <span class="sep"></span>
       <button id="snapbtn" class="on" title="Snap to drawing corners and edges (S)">Snap</button>
       <button id="fit" title="Whole sheet (F)">Fit</button>
+      <span class="sep"></span>
+      <span class="gridbar">Grid <input id="gridgo" placeholder="e.g. D/3" title="Type a grid, e.g. D/3, B, or C/3-4, and press Enter" style="width:64px"><button id="gridgobtn">Go</button>
+      <button id="gridbtn" class="on" title="Show the grid lines QTM read on this sheet">Show grids</button></span>
     </div>
     <div id="loading"></div>
     <div id="toast"></div>
@@ -140,7 +146,7 @@ const TYPE_COLOURS = {wall:"#d62728",slab:"#1f77b4",column:"#9467bd",beam:"#8c56
 
 let S = {sheets:[], state:null, sid:null, sheet:null, view:{s:0.4, ox:0, oy:0}, tool:"select", snap:true,
          pts:[], holes:[], lastArea:null, sel:null, similar:null, boxRes:null, elementId:null, tab:"element",
-         filterGroup:null, drag:null, typed:"", cursor:null, snapPt:null, listGroup:"level", pending:null, flash:null};
+         filterGroup:null, drag:null, typed:"", cursor:null, snapPt:null, listGroup:"level", pending:null, flash:null, showGrids:true, grid:{}, where:{}, answering:null};
 
 async function api(path, body){
   const r = await fetch(path, body===undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
@@ -196,7 +202,8 @@ function openSheet(sid, focus){
   const s = S.sheets.find(x=>x.id===sid); if (!s) return;
   if (S.sid !== sid){ S.sid=sid; S.sheet=s; S.pts=[]; S.holes=[]; S.sel=null; S.similar=null; S.boxRes=null; S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; $("#tiles").innerHTML=""; tileEls.clear();
     $("#tracekey").innerHTML='<option value="solid">all solid lines</option>';
-    api("/api/index",{sid}).then(()=>{ if(S.sid===sid) loadStyles(); }).catch(()=>{}); }
+    api("/api/index",{sid}).then(()=>{ if(S.sid===sid) loadStyles(); }).catch(()=>{});
+    if (!S.grid[sid]) api("/api/grids",{sid}).then(g=>{ S.grid[sid]=g; if(S.sid===sid) drawOverlay(); }).catch(()=>{}); }
   renderSheets();
   if (focus) zoomTo(focus); else fit();
   setHint();
@@ -267,6 +274,10 @@ function centroid(pts){ let x=0,y=0; pts.forEach(p=>{x+=(p.x??p[0]); y+=(p.y??p[
 function drawOverlay(){
   const ov=$("#ov"); if(!S.sheet){ ov.innerHTML=""; return; }
   let h="";
+  const G=S.grid[S.sid];
+  if (S.showGrids && G) G.grids.forEach(g=>{ const [ax,ay]=P(g.a[0],g.a[1]),[bx,by]=P(g.b[0],g.b[1]);
+    h+=`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="#0277bd" stroke-width="1" stroke-dasharray="10 4 2 4" opacity=".55"/>`;
+    [[ax,ay],[bx,by]].forEach(([x,y],i)=>{ if(i&&g.one_end) return; h+=`<circle cx="${x}" cy="${y}" r="11" fill="#0277bd"/><text x="${x}" y="${y+4}" font-size="12" font-weight="700" text-anchor="middle" fill="#fff">${esc(g.label)}</text>`; }); });
   const st=S.state, grp=S.filterGroup!=null ? st.groups.find(g=>g.id===S.filterGroup) : null;
   for (const e of (st?.elements||[])){
     const ms=e.measurements.filter(m=>m.sheet_id===S.sid); if(!ms.length) continue;
@@ -486,6 +497,10 @@ function setTool(t){
 document.querySelectorAll("#tools [data-tool]").forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
 function toggleSnap(){ S.snap=!S.snap; $("#snapbtn").classList.toggle("on",S.snap); if(!S.snap){S.snapPt=null; drawOverlay();} }
 $("#snapbtn").onclick=toggleSnap;
+async function gotoGrid(){ const t=$("#gridgo").value.trim(); if(!t||!S.sid) return;
+  const r=await api("/api/grid/goto",{sid:S.sid,text:t}); zoomTo(r.bbox); S.flashBox=r.bbox; drawOverlay(); setTimeout(()=>{S.flashBox=null; drawOverlay();},3000); }
+$("#gridgobtn").onclick=gotoGrid; $("#gridgo").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); gotoGrid(); } e.stopPropagation(); };
+$("#gridbtn").onclick=()=>{ S.showGrids=!S.showGrids; $("#gridbtn").classList.toggle("on",S.showGrids); drawOverlay(); };
 $("#splitbtn").onclick=()=>{ setTool("select"); S.wantSplit=true; toast("Now click the grey wall fill of the core. QTM will split it into walls.", true); };
 function setHint(){
   const t={select:"Click a fill, line or text to select it (Alt+click: one piece only). Drag a box to select an area. Click an element you made to open it.",
@@ -542,6 +557,7 @@ function panelElement(){
   if (S.elementId){ const e=S.state.elements.find(x=>x.id===S.elementId); if (e) return elementView(e); }
   if (S.boxRes) return boxView();
   if (S.sel) return selView();
+  if (S.answering){ const a=S.state.elements.find(e=>e.id===S.answering); if (a) return `<h3>Show QTM where ${esc(a.name)} is</h3><div class="box think"><div class="says">Click ${esc(a.name)}'s outline on the drawing.</div><div class="src">${esc(a.name.split(" ")[0])} is written in the yellow box${a.hint?` (${esc(a.hint.sheet)}, ${esc(a.hint.grid)})`:""}. QTM will tell you what it sees there before anything is saved.</div><div class="row"><button onclick="S.answering=null;renderPanel()">Cancel</button></div></div>`; }
   return `<div class="muted" style="padding:8px">Select something on the drawing, or draw with a tool. Elements you make appear in <b>List</b>.<br><br>
     <div class="box" style="background:#e8f5e9;border-color:#81c784"><b>Measure it for me</b><br>
     <b>✨ Trace a shape</b>: open a sheet, press the button, hover inside any outline (a slab, a pile cap, a column) and QTM shows it in green. Click to take it. Then <i>Find similar shapes</i> takes the others like it.<br>
@@ -577,11 +593,36 @@ function selView(){
   if (s.what==="line") info=`A line (width ${s.style.width}, ${s.style.dashes&&s.style.dashes!=="[] 0"?"dashed":"solid"}).`;
   if (s.what==="text") info=`Text: <b>${esc(s.text)}</b> (${esc(s.kind)})`;
   const canMeasure = s.what!=="text";
-  return `<h3>Selection on ${esc(S.sheet.number)}</h3><div class="box">${info}
+  return `<h3>Selection on ${esc(S.sheet.number)}</h3>${canMeasure?thinkCard(s):""}<div class="box">${info}
      <div class="row">${s.what!=="text"?`<button onclick="selectSimilar()">Select similar</button>`:""}${s.what==="fill"&&s.rings.some(r=>r.holes.length)?`<button onclick="splitCore()">Split into walls</button>`:""}<button onclick="S.sel=null;renderPanel();drawOverlay()">Clear</button></div>
      ${S.similar?`<div class="muted">Similar: <b>${S.similar.count}</b> ${S.similar.what==="fill"?"fills":"lines"} drawn the same way on this sheet (shown in blue).${S.similar.left_out&&Object.keys(S.similar.left_out).length?` Left out: ${Object.entries(S.similar.left_out).map(([k,v])=>`${v} in the ${k}`).join(", ")}.`:""}</div>`:""}</div>
      ${canMeasure ? newElementForm(S.sel.sug, "n") + `<div class="row"><button class="primary" onclick="makeFromSel()">Make element from this</button>${lastEl()?`<button onclick="addSelTo(${lastEl().id})">Add to ${esc(lastEl().name)}</button>`:""}</div>` : ""}`;
 }
+function thinkCard(s){
+  const g=s.sug; if(!g) return `<div class="box think"><b>QTM is looking at what you picked…</b></div>`;
+  const ans = S.answering && S.state.elements.find(e=>e.id===S.answering);
+  const ex = (g.existing||[]);
+  const det = g.grid ? Object.values(g.grid.detail||{}).join("; ") : "";
+  let h = `<div class="box think"><div class="says">${esc(g.says||"")}</div>
+    ${g.grid?`<div class="src">${esc(det)} (${esc(g.grid.source)})</div>`:`<div class="src">No grid lines read on this sheet.</div>`}
+    ${g.name?`<div class="src">name: ${esc(g.name.source)}</div>`:""}${g.type?`<div class="src">type: ${esc(g.type.source)}</div>`:""}`;
+  const mk=(ans?.name||"").split(" ")[0];
+  if (ans && g.name && g.name.value!==mk && g.type?.value!=="slab") h += `<div class="todo u">QTM reads ${esc(g.name.value)} next to what you clicked, not ${esc(mk)}.${s.rings?.some(r=>r.holes.length)?" This fill goes round a shaft (a whole core): use ✨ Split core into walls to take one wall.":" Check before you say yes."}</div>`;
+  if (ans) h += `<div class="row"><button class="primary" onclick="answerWith(${ans.id})">✓ Yes, this is ${esc(ans.name)}</button><button onclick="S.answering=null;renderPanel()">No, stop</button></div><div class="muted">You pressed Show me for ${esc(ans.name)}. Click a different outline if this is not it.</div>`;
+  else if (ex.length) h += `<div class="row"><b>Already in your list:</b> ${ex.map(e=>`<button onclick="selectElement(${e.id})">Open ${esc(e.name)}</button>`).join("")}</div>`;
+  else h += `<div class="row"><button class="primary" onclick="makeFromSel()">✓ Yes, make it</button><span class="muted">or it is a…</span></div>
+    <div class="row" style="flex-wrap:wrap;gap:4px">${["wall","column","slab","beam","band beam","footing","pile cap","stair","lid","other"].filter(t=>S.state.types[t]&&t!==(g.type||{}).value).map(t=>`<button class="chipbtn" onclick="correctType('${t}')">${esc(t)}</button>`).join("")}</div>`;
+  return h + `</div>`;
+}
+function correctType(t){ const g=S.sel.sug; const was=(g.type||{}).value;
+  g.type={value:t, source:`you said it is a ${t}${was?` (QTM thought ${was})`:""}`}; g.corrected=was||"nothing";
+  if (t==="slab" && !/^slab/i.test(g.name?.value||"")) g.name={value:`Slab ${g.level?.value||""}`.trim(), source:"you said it is a slab"};
+  g.says=`You said: a ${t}${g.name?" "+g.name.value:""}${g.level?" on "+g.level.value:""}${g.grid?" at "+g.grid.value:""}. Check the name below and press Make element.`;
+  renderPanel(); setTimeout(()=>$("#nname")?.focus(),0); }
+async function answerWith(id){ const n=S.state.elements.find(e=>e.id===id)?.name; S.answering=null; await addSelTo(id); toast(`Added to ${n}. QTM now knows where it is.`, true); }
+function showMe(id){ const e=S.state.elements.find(x=>x.id===id); const h=e.hint; if(!h) return;
+  S.answering=id; S.elementId=null; S.sel=null; S.pending=null; setTool("select"); const pad=90; openSheet(h.sid,[h.bbox[0]-pad,h.bbox[1]-pad,h.bbox[2]+pad,h.bbox[3]+pad]); S.markBoxes=[h.bbox]; drawOverlay(); setTimeout(()=>{S.markBoxes=null; drawOverlay();},6000);
+  S.tab="element"; renderTabs(); renderPanel(); toast(`${e.name} is written here (${h.grid||h.sheet}). Click its outline and QTM will check it with you.`, true); }
 let _lastEl=null; const lastEl=()=>_lastEl&&S.state.elements.find(e=>e.id===_lastEl);
 function boxView(){
   const b=S.boxRes;
@@ -620,6 +661,7 @@ function elementView(e){
       ${v&&v.status!=="Verified"?`<button onclick="acceptField('${f.key}')">Accept</button>`:""}</div>${v?`<div class="src">${esc(v.source||"")} · ${esc(v.status)}</div>`:""}`; }).join("")}
     <div class="row"><label>Groups</label><div>${groupChips(e.groups).replace(/data-chip/g,'data-egroup')}</div></div>
   </div>
+  ${whereBox(e)}
   <div class="box"><b>Measurements</b> (${ms.length})
     ${ms.map(m=>`<div style="margin:6px 0;padding-top:6px;border-top:1px solid #eef0f3">
       <span class="st ${m.status}">${m.status}</span> <b>${esc(m.role||m.kind)}</b>: ${m.kind==="count"?`${m.count} counted`:m.kind==="typed"?`${esc(m.dims)} typed${m.label?` (${esc(m.label)})`:""}`:m.area_m2!=null?`${fmt(m.area_m2,3)} m² (perimeter ${fmt(m.perimeter_m,3)} m)${m.outline_m2!=null?`<div class="src">outline ${fmt(m.outline_m2,3)} m² less cut-out${m.cutouts_m2.length>1?"s":""} ${m.cutouts_m2.map(x=>fmt(x,3)).join(" + ")} m² = ${fmt(m.area_m2,3)} m²</div>`:""}`:`${fmt(m.length_m,3)} m`}
@@ -647,6 +689,14 @@ function elementView(e){
   ${e.todo.length?`<div class="box"><b>What QTM needs from you</b>${e.todo.map(t=>`<div class="todo ${e.blocking.includes(t)?"u":""}">${esc(t)}</div>`).join("")}</div>`:""}
   <div class="row">${e.confirmed?`<button onclick="confirmEl(false)">Unconfirm</button><span class="muted">confirmed by ${esc(e.confirmed_by)} ${esc(e.confirmed_at)}</span>`:`<button class="primary" ${e.blocking.length?"disabled":""} onclick="confirmEl(true)">Confirm ${esc(e.name)}</button>`}<span style="flex:1"></span><button class="danger" onclick="delElement()">Delete element</button></div>`;
 }
+function whereBox(e){
+  const w=S.where[e.id];
+  if (w===undefined){ S.where[e.id]=null; api("/api/element/where",{id:e.id}).then(r=>{ S.where[e.id]=r; if(S.elementId===e.id) renderPanel(); }).catch(()=>{}); }
+  const g=e.grid||{};
+  return `<div class="box"><b>Where it is</b> ${g.text?`<span class="gridtag">${esc(g.text)}</span>${e.level?` <span class="muted">${esc(e.level)}</span>`:""}<div class="src">${esc(Object.values(g.detail||{}).join("; "))}, from the grid lines on ${esc(g.sheet||"")}</div>`:`<span class="muted">${e.measurements.some(m=>m.sheet_id)?"no grid lines on its sheet":"not on a drawing yet"}</span>`}
+   ${w?`${w.tagged.length?`<div class="src" style="margin-top:4px">${esc(e.name.split(" ")[0])} is written on: ${w.tagged.filter((t,i,a)=>a.findIndex(x=>x.sheet===t.sheet)===i).slice(0,8).map(t=>`<a href="#" onclick="showRef(${t.sid},[${t.bbox}]);return false">${esc(t.sheet)}${t.grid?` (${esc(t.grid)})`:""}</a>`).join(", ")}</div>`:""}
+      ${w.related.length?`<div class="src" style="margin-top:4px">Sections, elevations and details: ${w.related.map(r=>`<a href="#" title="${esc(r.why)}" onclick="openSheet(${r.sid});return false">${esc(r.sheet)}</a> <span class="muted">${esc(r.kind)}</span>`).join(", ")}<div class="muted">(they show the same grid lines${e.name?` or have ${esc(e.name.split(" ")[0])} written on them`:""}; hover a sheet to see why)</div></div>`:""}`:""}</div>`;
+}
 function panelList(){
   const els=S.state.elements; const by=S.listGroup;
   const key=e=> by==="none"?"":by==="grade"?((e.fields.grade||{}).value||"no grade"):by==="status"?e.status:(e[by]||`no ${by}`);
@@ -657,7 +707,7 @@ function panelList(){
     const g=groups[k]; const t=g.reduce((a,e)=>q(e).map((v,i)=>a[i]+v),[0,0,0]);
     if (by!=="none") rows+=`<tr class="sub"><td colspan="3">${esc(k)} (${g.length})</td><td class="num">${fmt(t[0])}</td><td class="num">${fmt(t[1])}</td><td class="num">${fmt(t[2],1)}</td><td></td></tr>`;
     rows+=g.map(e=>`<tr class="el ${e.id===S.elementId?"sel":""}" onclick="goElement(${e.id})"><td><b>${esc(e.name)}</b></td><td>${esc(e.type)}${e.subtype?` · ${esc(e.subtype)}`:""}</td><td>${esc(e.level||"")}</td><td class="num">${fmt(q(e)[0])}</td><td class="num">${fmt(q(e)[1])}</td><td class="num">${fmt(q(e)[2],1)}</td><td><span class="st ${e.status}">${e.status[0]}</span></td></tr>
-      <tr><td colspan="7" class="src" style="padding-top:0">${[...new Set(e.measurements.filter(m=>m.kind!=="typed").map(m=>`${m.sheet} rev ${m.revision??"?"}`))].join(", ")||"typed values only"}</td></tr>`).join("");
+      <tr><td colspan="7" class="src" style="padding-top:0">${e.grid?.text?`<b>${esc(e.grid.text)}</b> · `:""}${[...new Set(e.measurements.filter(m=>m.kind!=="typed").map(m=>`${m.sheet} rev ${m.revision??"?"}`))].join(", ")||"typed values only"}</td></tr>`).join("");
   }
   const T=S.state.totals;
   return `<div class="row"><label>Subtotal by</label><select onchange="S.listGroup=this.value;renderPanel()">${["level","type","grade","zone","status","none"].map(x=>`<option ${x===by?"selected":""}>${x}</option>`).join("")}</select></div>
@@ -669,7 +719,8 @@ function panelList(){
 function panelQuestions(){
   const els=S.state.elements.filter(e=>e.status!=="Verified");
   if (!els.length) return `<div class="muted" style="padding:8px">Nothing open: every element is Verified.</div>`;
-  return `<div class="muted">${els.length} element${els.length>1?"s":""} not Verified. Each needs what is listed.</div>` + els.map(e=>`<div class="box"><div style="display:flex;gap:6px;align-items:center"><span class="st ${e.status}">${e.status}</span><b>${esc(e.name)}</b> <span class="muted">${esc(e.type)} · ${esc(e.level||"")}</span><span style="flex:1"></span><button onclick="goElement(${e.id})">Open</button></div>
+  return `<div class="muted">${els.length} element${els.length>1?"s":""} not Verified. Each needs what is listed.</div>` + els.map(e=>`<div class="box"><div style="display:flex;gap:6px;align-items:center"><span class="st ${e.status}">${e.status}</span><b>${esc(e.name)}</b> <span class="muted">${esc(e.type)} · ${esc(e.level||"")}</span><span style="flex:1"></span>${e.hint?`<button class="primary" onclick="showMe(${e.id})">Show me</button>`:""}<button onclick="goElement(${e.id})">Open</button></div>
+     ${e.grid?.text?`<div class="src">${esc(e.grid.text)}</div>`:""}
      ${e.todo.map(t=>`<div class="todo ${e.blocking.includes(t)?"u":""}">${esc(t)}</div>`).join("")}
      ${e.measurements.filter(m=>m.conflict).map(m=>`<div class="row"><button onclick="S.elementId=${e.id};conflict(${m.id},'written')">Use written ${fmt(m.written_mm,0)} mm</button><button onclick="S.elementId=${e.id};conflict(${m.id},'measured')">Keep measured ${fmt(m.check.measured,0)} mm</button></div>`).join("")}</div>`).join("");
 }

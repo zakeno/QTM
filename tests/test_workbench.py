@@ -457,3 +457,61 @@ def test_sheets_for_walls_lists_plans_elevations_and_details(wb):
         assert n in got, n
     assert got["S4.01"]["kind"] == "elevation" and any("CW1" in w for w in got["S4.01"]["why"])
     assert got["S4.10"]["kind"] == "detail"
+
+
+# ---------- grid lines: locating elements ----------
+@pytest.mark.sample
+@needs_sample
+def test_grid_is_read_on_every_slab_plan_and_agrees_across_levels(wb):
+    reg = wb.grid_register()
+    by = {s["sheet"]: s for s in reg["sheets"]}
+    for i in range(1, 9):
+        assert by[f"S6.0{i}"]["grids"] == list("ABCDEFG") + [str(n) for n in range(1, 7)], i
+    assert reg["issues"] == []
+    g = wb.sheet_grids(_sid(wb, "S6.02"))
+    d = {x["label"]: x for x in g["grids"]}
+    k = g["mm_per_pt"]
+    assert abs((d["2"]["a"][0] - d["1"]["a"][0]) * k - 5000) < 60          # grids 5 m apart
+    assert by["S4.01"]["shown"] == ["D", "3"]                               # the lift core elevations show D and 3
+
+
+@pytest.mark.sample
+@needs_sample
+def test_a_pick_says_what_and_where_it_is(wb):
+    sid = _sid(wb, "S6.02")
+    hit = wb.sheets.pick(sid, 681, 770, 2)
+    sug = wb.suggest(sid, hit["bbox"], at=(714, 736), rings=hit["rings"])
+    assert sug["grid"]["value"] == "Grid D/3"
+    assert sug["says"].startswith("This looks like a wall CW1") and "Grid D/3" in sug["says"]
+    b = wb.goto_grid(sid, "D/3")["bbox"]
+    assert b[0] < 733 < b[2] and b[1] < 776 < b[3]
+    with pytest.raises(ValueError):
+        wb.goto_grid(sid, "Q/9")
+
+
+@pytest.mark.sample
+@needs_sample
+def test_element_gets_a_grid_address_and_related_sheets(wb):
+    sid = _sid(wb, "S6.02")
+    hit = wb.sheets.pick(sid, 681, 770, 2)
+    r = hit["rings"][0]
+    el = wb.create_element({"name": "CW1", "type": "wall", "level": "Level 1",
+                            "measurement": {"kind": "area", "sheet_id": sid, "how": "picked",
+                                            "points": [{"x": x, "y": y} for x, y in r["outer"]],
+                                            "holes": [[{"x": x, "y": y} for x, y in h] for h in r["holes"]]}})
+    info = next(e for e in wb.elements() if e["id"] == el["id"])
+    assert info["grid"]["text"] == "Grid D/3" and info["grid"]["sheet"] == "S6.02"
+    w = wb.element_where(el["id"])
+    assert "S4.01" in [x["sheet"] for x in w["related"]]
+    assert any(t["sheet"].startswith("S6.0") and t["grid"] for t in w["tagged"])
+    wb.delete_element(el["id"])
+
+
+@pytest.mark.sample
+@needs_sample
+def test_question_says_where_an_unmeasured_element_is_written(wb):
+    el = wb.create_element({"name": "CW2", "type": "wall", "level": "Level 2"})
+    info = next(e for e in wb.elements() if e["id"] == el["id"])
+    assert info["hint"] and info["hint"]["sheet"] == "S6.03"
+    assert any("CW2 is written at Grid" in t and "S6.03" in t for t in info["todo"])
+    wb.delete_element(el["id"])
