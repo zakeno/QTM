@@ -753,6 +753,12 @@ class Workbench:
 
     def split_pour(self, eid: int, mid: int, points: list[dict]) -> dict:
         """AT6.7: a pour break drawn across a slab: the slab becomes two pours whose areas add up to the whole."""
+        return self.split_element(eid, mid, points, pours=True)
+
+    def split_element(self, eid: int, mid: int, points: list[dict], pours: bool = False) -> dict:
+        """Cut one element into parts along a line drawn across its plan area (for example a stair-core wall
+        that is three wall types). Each part is its own element, so it can take its own type, sub-type and
+        groups; the parts add up to the whole."""
         from shapely.geometry import LineString, Polygon
         from shapely.ops import split
         el = self.job.row("elements", eid)
@@ -775,27 +781,29 @@ class Workbench:
         if others:
             raise ValueError(f"{el['name']} has {len(others)} other measurement(s); draw the pour break before adding them")
         parts = [g for g in split(poly, line).geoms if g.area > 1e-6]
-        if len(parts) != 2:
-            raise ValueError(f"the break must cross the outline once from edge to edge (it makes {len(parts)} parts)")
+        if len(parts) < 2:
+            raise ValueError("the line must cross the outline from edge to edge")
         parts.sort(key=lambda g: (g.centroid.x, g.centroid.y))
         sid = self._sid(m["file_sha256"], m["page_index"])
         groups = [eg["group_id"] for eg in self.job.rows("element_groups", "deleted = 0 AND element_id = ?", (eid,))]
         n_groups = len(self.job.rows("groups"))
         ids = []
-        with self.job.change(f"pour break across {el['name']} on {m['sheet']}") as c:
+        with self.job.change(f"{'pour break across' if pours else 'split'} {el['name']} on {m['sheet']} into {len(parts)} parts") as c:
             for i, g in enumerate(parts, 1):
-                name = f"{el['name']} pour {i}"
+                name = f"{el['name']} {'pour' if pours else 'part'} {i}"
                 nid = c.insert("elements", name=name, type=el["type"], subtype=el["subtype"], level=el["level"], zone=el["zone"],
                                fields_json=el["fields_json"], created_at=now(), updated_at=now())
                 ids.append(nid)
                 outer = [{"x": x, "y": y} for x, y in list(g.exterior.coords)[:-1]]
                 holes = [[{"x": x, "y": y} for x, y in list(h.coords)[:-1]] for h in g.interiors]
-                self._add_measurement(c, nid, {"kind": "area", "sheet_id": sid, "role": "plan", "how": "split at a pour break",
+                self._add_measurement(c, nid, {"kind": "area", "sheet_id": sid, "role": "plan",
+                                               "how": "split at a pour break" if pours else "split from " + el["name"],
                                                "points": outer, "holes": holes})
                 for gid in groups:
                     c.insert("element_groups", element_id=nid, group_id=gid)
-                pg = c.insert("groups", name=name, kind="pour", colour=COLOURS[(n_groups + i) % len(COLOURS)])
-                c.insert("element_groups", element_id=nid, group_id=pg)
+                if pours:
+                    pg = c.insert("groups", name=name, kind="pour", colour=COLOURS[(n_groups + i) % len(COLOURS)])
+                    c.insert("element_groups", element_id=nid, group_id=pg)
             c.delete("elements", eid)
         return {"ok": True, "ids": ids, "areas_pt2": [g.area for g in parts], "whole_pt2": poly.area}
 

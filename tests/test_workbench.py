@@ -280,11 +280,16 @@ def test_at5_4_traced_walls_stay_provisional_and_junctions_are_not_formed(wb):
 
 @pytest.mark.sample
 @needs_sample
-def test_at5_6_similar_shapes_leave_out_tag_bubbles(wb):
-    sid = _sid(wb, "S6.02")
-    r = wb.sheets.trace(sid, 604, 884)            # inside a tag hexagon
-    s = wb.sheets.similar_shapes(sid, r["rings"])
-    assert s["left_out"].get("labels (tag circles and hexagons)", 0) >= 1
+def test_tags_and_dashes_are_not_traced(wb):
+    """A slab on S6.01 with column tags (C17, C25), slab-thickness hexagons and S.J. dashes inside:
+    one outline, no cut-outs for the tags (Zahoor 13-12)."""
+    sid = _sid(wb, "S6.01")
+    r = wb.sheets.trace(sid, 560, 960)
+    assert r["ok"] and r["rings"][0]["holes"] == []
+    x0, y0, x1, y1 = r["bbox"]
+    assert x1 - x0 > 150 and y1 - y0 > 250
+    r = wb.sheets.trace(_sid(wb, "S6.02"), 604, 884)        # inside a tag hexagon: not the hexagon
+    assert not r["ok"] or (r["bbox"][2] - r["bbox"][0]) > 40
 
 
 # ---------------- F11 rules and F6 reo ----------------
@@ -423,3 +428,21 @@ def test_at12_1_level_table_read_from_the_sections(tmp_path):
     for i in range(2, 6):
         assert t[f"Level {i}"]["rl"] == pytest.approx(48.355 + 3 * (i - 1))
     assert all(r["status"] == "Provisional" for r in t.values()) and "A0301" in t["Level 1"]["source"]
+
+
+@pytest.mark.sample
+@needs_sample
+def test_split_an_element_into_parts_with_their_own_types(wb):
+    sid = _sid(wb, "S6.01")
+    g = wb.sheets.trace(sid, 560, 960)["rings"][0]
+    eid = wb.create_element({"name": "SL1", "type": "slab", "fields": {"thickness_mm": "150"},
+                             "measurement": {"kind": "area", "sheet_id": sid, "role": "plan", "how": "traced",
+                                             "points": [{"x": x, "y": y} for x, y in g["outer"]], "holes": []}})["id"]
+    whole = next(e for e in wb.elements() if e["id"] == eid)["totals"]["Pour"]["m3"]
+    mid = next(e for e in wb.elements() if e["id"] == eid)["measurements"][0]["id"]
+    out = wb.split_element(eid, mid, [{"x": 480, "y": 1050}, {"x": 690, "y": 1050}])
+    parts = [e for e in wb.elements() if e["id"] in out["ids"]]
+    assert len(parts) == 2 and sum(e["totals"]["Pour"]["m3"] for e in parts) == pytest.approx(whole, abs=1e-6)
+    wb.update_element(out["ids"][1], {"subtype": "transfer slab"})
+    assert next(e for e in wb.elements() if e["id"] == out["ids"][1])["subtype"] == "transfer slab"
+    assert not [gr for gr in wb.state()["groups"] if gr["kind"] == "pour" and gr["name"].startswith("SL1")]

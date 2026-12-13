@@ -45,17 +45,82 @@ def line_styles(ix) -> list[dict]:
     return out
 
 
+def _clean(face: Polygon) -> Polygon:
+    """Drop slivers left where two lines nearly meet (holes under 0.5 pt2, a few mm2 on paper)."""
+    return Polygon(face.exterior.coords, [h.coords for h in face.interiors if Polygon(h).area >= 0.5])
+
+
 class Tracer:
     def __init__(self, ix):
         self.ix = ix
         self._nets: dict[str, dict] = {}
         self._lock = __import__("threading").Lock()
 
+    def annotation(self) -> dict[int, str]:
+        """Linework that is drafting, not concrete: tag bubbles round a word (column marks, slab-thickness
+        hexagons), the leaders and arrows touching them, small markers, and dashed lines drawn as rows of
+        short solid dashes (S.J., D.J., grid lines). path index -> why."""
+        if getattr(self, "_ann", None) is not None:
+            return self._ann
+        ix = self.ix
+        letters = getattr(ix, "letters", set())
+        out: dict[int, str] = {}
+        words = [w for w in ix.words if (w.get("text") or "").strip()]
+        wtree = STRtree([box(*w["bbox"]) for w in words]) if words else None
+        strokes = [(i, g) for i, g in ix.strokes if i not in letters]
+        bubbles = []
+        for i, g in strokes:
+            b = ix.paths[i].bbox
+            w, h = b[2] - b[0], b[3] - b[1]
+            if max(w, h) < 3.5 and min(w, h) > 0.5:
+                out[i] = "marker"
+                continue
+            if max(w, h) <= 40 and min(w, h) >= 4 and wtree is not None:
+                pb = box(*b)
+                for j in wtree.query(pb):
+                    wb = box(*words[int(j)]["bbox"])
+                    if pb.contains(wb.centroid) and wb.area > 0.04 * pb.area:
+                        out[i] = "tag bubble"
+                        bubbles.append(pb)
+                        break
+        if bubbles:
+            btree = STRtree([x.buffer(0.6) for x in bubbles])
+            for i, g in strokes:
+                if i in out:
+                    continue
+                if g.length < 30 and len(btree.query(g, predicate="intersects")):
+                    out[i] = "leader"
+        # dashes: short straight pieces in a row with gaps, same style
+        short = [(i, g) for i, g in strokes if i not in out and g.geom_type == "LineString" and len(g.coords) == 2 and g.length < 14]
+        if short:
+            stree = STRtree([g for _, g in short])
+            for k, (i, g) in enumerate(short):
+                (x0, y0), (x1, y1) = g.coords
+                L = g.length or 1
+                ux, uy = (x1 - x0) / L, (y1 - y0) / L
+                ahead = LineString([(x1 + ux * 0.3, y1 + uy * 0.3), (x1 + ux * 8, y1 + uy * 8)])
+                behind = LineString([(x0 - ux * 0.3, y0 - uy * 0.3), (x0 - ux * 8, y0 - uy * 8)])
+                for probe in (ahead, behind):
+                    for j in stree.query(probe, predicate="intersects"):
+                        if int(j) == k:
+                            continue
+                        h = short[int(j)][1]
+                        (a0, b0), (a1, b1) = h.coords
+                        hl = h.length or 1
+                        if abs(abs(ux * (a1 - a0) / hl + uy * (b1 - b0) / hl) - 1) < 0.01 and g.distance(h) > 0.3:
+                            out[i] = "dashes"
+                            break
+                    if i in out:
+                        break
+        self._ann = out
+        return out
+
     def _lines(self, key: str):
         out = []
         letters = getattr(self.ix, "letters", set())
+        ann = self.annotation()
         for i, g in self.ix.strokes:
-            if i in letters:
+            if i in letters or i in ann:
                 continue
             st = style_of(self.ix.paths[i])
             if st["dashes"] not in ("", "[] 0"):
@@ -94,7 +159,7 @@ class Tracer:
         pt = Point(x, y)
         face = self._face(n, pt, sheet_area)
         if face is not None:
-            return {"ok": True, "rings": rings_of(face), "bbox": list(face.bounds), "closed_gaps": []}
+            return {"ok": True, "rings": rings_of(_clean(face)), "bbox": list(face.bounds), "closed_gaps": []}
         # no closed shape: look for small gaps (closed and reported) or bigger ones (shown, asked)
         gaps = self._gaps_near(n, pt)
         small = [g for g in gaps if g["gap_pt"] <= GAP_OK_PT]
@@ -104,7 +169,7 @@ class Tracer:
             face = min((f for f in faces if f.contains(pt) and (not sheet_area or f.area < 0.5 * sheet_area)),
                        key=lambda f: f.area, default=None)
             if face is not None:
-                return {"ok": True, "rings": rings_of(face), "bbox": list(face.bounds),
+                return {"ok": True, "rings": rings_of(_clean(face)), "bbox": list(face.bounds),
                         "closed_gaps": [g for g in small if face.buffer(0.5).intersects(Point(g["a"]))]}
         return {"ok": False, "gaps": gaps[:6],
                 "why": "no closed outline round this point with these lines" + (

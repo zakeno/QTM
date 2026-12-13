@@ -481,7 +481,9 @@ function finishShape(){
   const pts=S.pts.slice(); S.cursor=null; S.typed="";
   if (S.pourBreak){ const pb=S.pourBreak; S.pourBreak=null; S.pts=[];
     if (pts.length<2){ toast("A pour break needs at least two points."); return; }
-    api("/api/pour/split",{id:pb.eid, mid:pb.mid, points:pts}).then(async r=>{ await refresh(); toast(`Split into ${r.ids.length} pours. Their volumes add up to the whole.`, true); S.tab="list"; renderTabs(); renderPanel(); }).catch(()=>{});
+    api(pb.pours?"/api/pour/split":"/api/element/split",{id:pb.eid, mid:pb.mid, points:pts}).then(async r=>{ await refresh();
+      toast(pb.pours?`Split into ${r.ids.length} pours. Their volumes add up to the whole.`:`Split into ${r.ids.length} parts. Open each one to give it its own name, type, sub-type and groups.`, true);
+      if (pb.pours){ S.tab="list"; renderTabs(); renderPanel(); } else selectElement(r.ids[0]); }).catch(()=>{});
     setTool("select"); return; }
   if (S.tool==="scale"){ if(pts.length<2) return; S.pending={kind:"scale", pts}; S.pts=[]; S.tab="element"; renderTabs(); renderPanel(); drawOverlay(); return; }
   if (S.tool==="hole"){ if(pts.length<3) return; S.holes.push(pts); S.pts=[]; S.pending={kind:"shape", tool:"area", pts:S.lastArea, holes:S.holes.slice()}; renderPanel(); drawOverlay(); return; }
@@ -605,7 +607,7 @@ function elementView(e){
       ${m.issues.map(i=>`<div class="todo">${esc(i)}</div>`).join("")}
       ${m.conflict?`<div class="row"><button onclick="conflict(${m.id},'written')">Use the written figure</button><button onclick="conflict(${m.id},'measured')">Keep measured</button></div>`:""}
       <div class="row">${m.sheet_id?`<button onclick="showMeasurement(${e.id},${m.id})">Show on drawing</button>`:""}${m.sheet_id&&m.kind!=="count"?(S.reshape?.mid===m.id?`<button class="primary" onclick="saveReshape()">Save the new shape</button><button onclick="S.reshape=null;renderPanel();drawOverlay()">Cancel</button>`:`<button onclick="startReshape(${e.id},${m.id})">Reshape</button>`):""}<button class="danger" onclick="delMeasurement(${m.id})">Remove</button></div></div>`).join("")}
-    ${ms.some(m=>m.kind==="area"&&m.role==="plan")?`<div class="row"><button onclick="startPourBreak(${e.id},${ms.find(m=>m.kind==="area"&&m.role==="plan").id})">Draw a pour break</button></div>`:""}
+    ${ms.some(m=>m.kind==="area"&&m.role==="plan")?`<div class="row"><button onclick="startPourBreak(${e.id},${ms.find(m=>m.kind==="area"&&m.role==="plan").id},false)" title="Cut this element into parts, each with its own type, sub-type and groups">✂ Split into parts</button><button onclick="startPourBreak(${e.id},${ms.find(m=>m.kind==="area"&&m.role==="plan").id},true)">Draw a pour break</button></div>`:""}
     <div class="row" style="margin-top:8px"><button onclick="typedOpening(${e.id})">+ Opening W × H</button><button onclick="typedLength(${e.id})">+ Typed length</button></div>
     <div class="muted">To add a drawn measurement, draw it with Line, Polyline, Area or Count while this element is open, on any sheet.</div>
   </div>
@@ -834,11 +836,11 @@ async function newSubField(type,sub){ const l=prompt(`New field for every “${s
 async function typedOpening(id){ const w=prompt("Opening width (m):","1.2"); if(!w) return; const h=prompt("Opening height (m):","2.2"); if(!h) return; const n=prompt("How many:","1")||"1"; const l=prompt("Label (e.g. door D1):","door")||"";
   await api("/api/measure/add",{id, measurement:{kind:"typed",role:"opening",w_m:w,h_m:h,number:n,label:l}}); refresh(); }
 async function typedLength(id){ const w=prompt("Length (m):"); if(!w) return; await api("/api/measure/add",{id, measurement:{kind:"typed",role:"length",w_m:w,label:"typed"}}); refresh(); }
-function startPourBreak(eid, mid){
+function startPourBreak(eid, mid, pours){
   const e=S.state.elements.find(x=>x.id===eid), m=e.measurements.find(x=>x.id===mid);
   if (m.sheet_id!==S.sid) showMeasurement(eid, mid);
   setTool("line"); S.tool="polyline"; document.querySelectorAll("#tools [data-tool]").forEach(b=>b.classList.toggle("on", b.dataset.tool==="polyline"));
-  S.pourBreak={eid, mid}; toast("Click along the pour break from one edge of the slab to the other; double-click or Enter to finish.", true);
+  S.pourBreak={eid, mid, pours}; toast(pours?"Click along the pour break from one edge of the slab to the other; double-click or Enter to finish.":"Click a line across the element where one part ends and the next begins (it can cross several times); double-click or Enter to finish.", true);
 }
 async function addBars(id){ const v=x=>$(x).value.trim(); const d={id, bar:v("#bbar"), spacing_mm:v("#bsp"), run_m:v("#brun"), count:v("#bn"), length_m:v("#blen"), length:$("#bh").checked?"height":"", laps:v("#blaps"), cogs:v("#bcogs"), slab_mm:v("#bslab"), label:v("#blabel")};
   await api("/api/bars/add", d); refresh(); }
