@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QTM workbench</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1d2330;background:#eef0f4;overflow:hidden}
+button{font:inherit;border:1px solid #b9c0cc;background:#fff;border-radius:5px;padding:4px 9px;cursor:pointer}
+button:hover{background:#f2f5fa}
+button.on{background:#1f3864;color:#fff;border-color:#1f3864}
+button.primary{background:#1f6feb;color:#fff;border-color:#1f6feb}
+button.danger{color:#b42318;border-color:#e3a39d}
+button:disabled{opacity:.45;cursor:default}
+input,select{font:inherit;border:1px solid #b9c0cc;border-radius:4px;padding:3px 6px;background:#fff}
+#top{height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#1f3864;color:#fff}
+#top b{font-size:15px;margin-right:6px}
+#top button{background:#2c4a80;color:#fff;border-color:#3d5c95}
+#top button:disabled{opacity:.4}
+#totals{margin-left:auto;display:flex;gap:14px;font-size:12px}
+#totals span i{font-style:normal;opacity:.75}
+#main{display:grid;grid-template-columns:270px 1fr 400px;height:calc(100% - 44px)}
+#left,#right{background:#fff;overflow:auto;border-right:1px solid #d5d9e0}
+#right{border-left:1px solid #d5d9e0;border-right:0;display:flex;flex-direction:column}
+h3{margin:10px 10px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#5a6475}
+#search{width:calc(100% - 20px);margin:0 10px 6px}
+#sheetlist{max-height:55%;overflow:auto}
+.sh{padding:5px 10px;border-bottom:1px solid #f0f1f4;cursor:pointer;display:grid;grid-template-columns:58px 1fr auto;gap:4px;align-items:center}
+.sh:hover{background:#f4f7fc}.sh.cur{background:#e3ecfb}
+.sh .n{font-weight:600}.sh .t{font-size:11px;color:#5a6475;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{font-size:10px;padding:1px 6px;border-radius:9px;color:#fff;cursor:pointer;white-space:nowrap}
+.Verified{background:#2e7d32}.Provisional{background:#d98200}.Unresolved{background:#c62828}
+.st{font-size:11px;padding:1px 6px;border-radius:9px;color:#fff}
+.grp{display:flex;align-items:center;gap:6px;padding:4px 10px;border-bottom:1px solid #f0f1f4}
+.sw{width:12px;height:12px;border-radius:3px;flex:none}
+.grp .gn{flex:1;cursor:pointer}.grp .gt{font-size:11px;color:#5a6475;text-align:right}
+#centre{position:relative;overflow:hidden;background:#8a8f99}
+#tools{position:absolute;top:8px;left:8px;z-index:5;display:flex;gap:4px;flex-wrap:wrap;background:rgba(255,255,255,.95);padding:5px;border-radius:7px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+#tools .sep{width:1px;background:#d5d9e0;margin:0 3px}
+#view{position:absolute;inset:0;cursor:crosshair}
+#tiles{position:absolute;left:0;top:0;z-index:0}
+#tiles img{position:absolute;image-rendering:auto;user-select:none;-webkit-user-drag:none}
+#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+#hint{position:absolute;bottom:0;left:0;right:0;background:rgba(29,35,48,.85);color:#fff;padding:4px 10px;font-size:12px;display:flex;gap:16px;z-index:5}
+#hint .r{margin-left:auto;opacity:.8}
+#toast{position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:9;background:#b42318;color:#fff;padding:7px 14px;border-radius:6px;display:none;max-width:70%}
+#toast.ok{background:#2e7d32}
+#tabs{display:flex;border-bottom:1px solid #d5d9e0;flex:none}
+#tabs button{flex:1;border:0;border-radius:0;padding:9px 4px;background:#f7f8fa;border-bottom:2px solid transparent}
+#tabs button.on{background:#fff;color:#1f3864;border-bottom-color:#1f6feb;font-weight:600}
+#panel{overflow:auto;flex:1;padding:10px}
+.row{display:flex;gap:6px;align-items:center;margin:5px 0}
+.row label{width:120px;color:#5a6475;font-size:12px;flex:none}
+.row input,.row select{flex:1;min-width:0}
+.box{border:1px solid #e1e4ea;border-radius:7px;padding:8px;margin:8px 0;background:#fbfcfd}
+.muted{color:#6b7484;font-size:12px}
+.src{font-size:11px;color:#6b7484}
+.qline{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;background:#f4f6f9;padding:3px 6px;border-radius:4px;margin:2px 0}
+.m4m{display:inline-flex;align-items:center;gap:4px;background:#e8f5e9;border:1px solid #81c784;border-radius:6px;padding:2px 6px;font-size:12px;font-weight:600;color:#1b5e20}
+.finder{margin:0 10px 6px;padding:5px 7px;background:#e8f5e9;border:1px solid #81c784;border-radius:6px;font-size:12px;font-weight:600;color:#1b5e20}
+.finder select{font-size:12px}
+.fk{padding:4px 10px;font-size:11px;font-weight:700;color:#555;background:#f4f6f9;text-transform:uppercase;letter-spacing:.04em}
+.why{grid-column:1 / -1;font-size:11px;color:#555;line-height:1.35}
+.rrow{border-top:1px solid #eef0f3;padding:6px 0}
+button.link{border:none;background:none;color:#1f6feb;padding:0 4px;font-size:11.5px;cursor:pointer;text-decoration:underline}
+table{border-collapse:collapse;width:100%}
+td,th{padding:4px 5px;border-bottom:1px solid #eef0f3;text-align:left;font-size:12px}
+th{color:#5a6475;font-weight:600;position:sticky;top:0;background:#fff}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.el{cursor:pointer}tr.el:hover{background:#f4f7fc}tr.sel{background:#e3ecfb}
+tr.sub td{background:#f3f5f9;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid #d5d9e0;border-radius:12px;padding:2px 8px;margin:2px;font-size:12px;cursor:pointer;background:#fff}
+.chip.on{border-color:#1f3864;background:#e3ecfb}
+.todo{margin:3px 0;padding:4px 6px;border-left:3px solid #d98200;background:#fff8ec;font-size:12px}
+.todo.u{border-color:#c62828;background:#fdeeee}
+#loading{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:15px;color:#fff;z-index:4}
+.kbd{font-family:ui-monospace,Menlo,monospace;background:#eef0f4;border:1px solid #d5d9e0;border-radius:3px;padding:0 4px;font-size:11px}
+.think{background:#e3f2fd;border-color:#64b5f6}.think .says{font-size:14px;font-weight:600;margin-bottom:4px}
+.chipbtn{font-size:11px;padding:1px 7px;border-radius:10px}.gridtag{background:#0277bd;color:#fff;border-radius:4px;padding:1px 6px;font-weight:600}
+.gridbar input{font-size:12px}
+</style>
+</head>
+<body>
+<div id="top">
+  <b>QTM workbench</b> <span style="font-size:11px;opacity:.7">milestone 2 · grids</span>
+  <button id="undo" title="Undo (Cmd+Z)">↶ Undo</button>
+  <button id="redo" title="Redo (Shift+Cmd+Z)">↷ Redo</button>
+  <button id="export" title="Write the Excel file">Export to Excel</button>
+  <div id="totals"></div>
+</div>
+<div id="main">
+  <div id="left">
+    <h3>Sheets</h3>
+    <div class="finder">Which sheets have <select id="findtype"><option value="">… pick a type</option></select> <span class="muted" id="findnote"></span></div>
+    <input id="search" placeholder="Search sheets: number or title (e.g. S6.0)">
+    <div id="sheetlist"></div>
+    <h3 style="display:flex;align-items:center">Groups <span style="flex:1"></span><button id="newgroup" style="font-size:11px;padding:2px 7px">+ New group</button></h3>
+    <div id="groups"></div>
+    <div class="muted" style="padding:6px 10px">Click a group's eye to show only that group on the drawing.</div>
+  </div>
+  <div id="centre">
+    <div id="view"><div id="tiles"></div><svg id="ov"></svg></div>
+    <div id="tools">
+      <button data-tool="select" title="Select (V): click a fill, line or text; drag a box">Select</button>
+      <span class="sep"></span>
+      <button data-tool="line" title="Line (L)">Line</button>
+      <button data-tool="polyline" title="Polyline (P). Hold Alt on a click to make that point the middle of an arc">Polyline</button>
+      <button data-tool="area" title="Area (A). Hold Alt for an arc point">Area</button>
+      <button data-tool="hole" title="Cut-out (H): draw a hole in the area you just drew">Cut-out</button>
+      <button data-tool="count" title="Count (C): one click per item">Count</button>
+      <span class="sep"></span>
+      <span class="m4m">Measure it for me:
+      <button data-tool="trace" title="Hover inside a shape to see its outline, click to take it (key T)">✨ Trace a shape</button>
+      <select id="tracekey" title="Which lines the trace follows" style="max-width:130px"><option value="solid">all solid lines</option></select>
+      <button id="splitbtn" title="Click a lift or stair core's wall fill and QTM splits it into named walls">✨ Split core into walls</button></span>
+      <span class="sep"></span>
+      <button data-tool="scale" title="Check the sheet's scale against a written dimension (K)">Check scale</button>
+      <span class="sep"></span>
+      <button id="snapbtn" class="on" title="Snap to drawing corners and edges (S)">Snap</button>
+      <button id="fit" title="Whole sheet (F)">Fit</button>
+      <span class="sep"></span>
+      <span class="gridbar">Grid <input id="gridgo" placeholder="e.g. D/3" title="Type a grid, e.g. D/3, B, or C/3-4, and press Enter" style="width:64px"><button id="gridgobtn">Go</button>
+      <button id="gridbtn" class="on" title="Show the grid lines QTM read on this sheet">Show grids</button></span>
+    </div>
+    <div id="loading"></div>
+    <div id="toast"></div>
+    <div id="hint"><span id="hinttext">Open a sheet from the list.</span><span id="snapinfo"></span><span class="r" id="cursor"></span></div>
+  </div>
+  <div id="right">
+    <div id="tabs">
+      <button data-tab="element" class="on">Element</button>
+      <button data-tab="list">List</button>
+      <button data-tab="questions">Questions <span id="qcount"></span></button>
+      <button data-tab="rules">Rules</button>
+      <button data-tab="history">History</button>
+    </div>
+    <div id="panel"></div>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (v, d=3) => (v==null||isNaN(v)) ? "–" : Number(v).toLocaleString("en-AU",{minimumFractionDigits:d,maximumFractionDigits:d});
+const TYPE_COLOURS = {wall:"#d62728",slab:"#1f77b4",column:"#9467bd",beam:"#8c564b","band beam":"#8c564b",footing:"#7f7f7f",pad:"#7f7f7f",pile:"#17becf","pile cap":"#bcbd22","strip footing":"#e377c2",stair:"#ff7f0e",upstand:"#2ca02c",kerb:"#2ca02c",pit:"#393b79",lid:"#637939",opening:"#000000",other:"#444"};
+
+let S = {sheets:[], state:null, sid:null, sheet:null, view:{s:0.4, ox:0, oy:0}, tool:"select", snap:true,
+         pts:[], holes:[], lastArea:null, sel:null, similar:null, boxRes:null, elementId:null, tab:"element",
+         filterGroup:null, drag:null, typed:"", cursor:null, snapPt:null, listGroup:"level", pending:null, flash:null, showGrids:true, grid:{}, where:{}, answering:null};
+
+async function api(path, body){
+  const r = await fetch(path, body===undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if (j && j.error){ toast(j.error); throw new Error(j.error); }
+  return j;
+}
+function toast(msg, ok){ const t=$("#toast"); t.textContent=msg; t.className=ok?"ok":""; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", ok?2200:6000); }
+
+// ---------------- sheets ----------------
+async function loadSheets(){
+  const j = await api("/api/sheets");
+  if (j.loading){ $("#loading").textContent = j.loading==="starting" ? "Opening the drawing sets…" : j.loading; setTimeout(loadSheets, 1500); return; }
+  $("#loading").textContent = "";
+  S.sheets = j.sheets; renderSheets();
+  if (!S.sid && S.sheets.length){ const first = S.sheets.find(s=>/^S6\.0/.test(s.number)) || S.sheets[0]; openSheet(first.id); }
+}
+function renderSheets(){
+  if (S.found){ return renderFound(); }
+  const q = $("#search").value.trim().toLowerCase();
+  const list = S.sheets.filter(s => !q || s.number.toLowerCase().includes(q) || s.title.toLowerCase().includes(q));
+  $("#sheetlist").innerHTML = list.map(s => `<div class="sh ${s.id===S.sid?"cur":""}" data-sid="${s.id}">
+     <span class="n">${esc(s.number)}</span><span class="t" title="${esc(s.title)}">${esc(s.title)}<br>rev ${esc(s.revision??"?")} · ${esc(s.scale_text??"no scale")}${s.measured?` · <b>${s.measured} measured</b>`:""}</span>
+     <span class="badge ${s.scale_status}" data-badge="${s.id}" title="Scale ${s.scale_status}: click to see how it was checked">${s.scale_status}</span></div>`).join("")
+     + `<div class="muted" style="padding:6px 10px">${list.length} of ${S.sheets.length} sheets</div>`;
+}
+$("#search").oninput = ()=>{ S.found=null; $("#findtype").value=""; renderSheets(); };
+function renderFound(){
+  const f=S.found, kinds=["plan","setout plan","elevation","section","schedule","detail","notes","other"];
+  const name={plan:"Plans","setout plan":"Setout plans",elevation:"Elevations",section:"Sections",schedule:"Schedules",detail:"Details",notes:"Notes",other:"Other"};
+  let h=`<div class="muted" style="padding:4px 10px">${f.sheets.length} sheets have information on ${esc(f.label)}${f.reading?` (still ${esc(f.reading)}, more may come)`:""}. <a href="#" onclick="S.found=null;$('#findtype').value='';renderSheets();return false">Show all sheets</a></div>`;
+  for (const k of kinds){ const these=f.sheets.filter(x=>x.kind===k); if(!these.length) continue;
+    h+=`<div class="fk">${name[k]} (${these.length})</div>`+these.map(x=>{ const s=S.sheets.find(y=>y.id===x.id)||{};
+      return `<div class="sh ${x.id===S.sid?"cur":""}" data-fsid="${x.id}"><span class="n">${esc(x.number)}</span><span class="t" title="${esc(x.title)}">${esc(x.title)}</span>
+       <span class="badge ${s.scale_status||""}">${esc(s.scale_status||"")}</span><div class="why">${x.why.map(esc).join("<br>")}</div></div>`; }).join(""); }
+  $("#sheetlist").innerHTML=h;
+}
+$("#findtype").onchange = async ()=>{ const t=$("#findtype").value; if(!t){ S.found=null; renderSheets(); return; }
+  $("#findnote").textContent="looking…"; S.found=await api("/api/find_sheets",{type:t}); $("#findnote").textContent=""; renderSheets(); };
+$("#sheetlist").onclick = e => {
+  const b = e.target.closest("[data-badge]");
+  if (b){ e.stopPropagation(); showScale(+b.dataset.badge); return; }
+  const fd = e.target.closest("[data-fsid]");
+  if (fd){ const x=S.found.sheets.find(y=>y.id===+fd.dataset.fsid); openSheet(x.id); S.markBoxes=x.marks; drawOverlay(); setTimeout(()=>{S.markBoxes=null; drawOverlay();}, 6000); renderSheets(); return; }
+  const d = e.target.closest(".sh"); if (d) openSheet(+d.dataset.sid);
+};
+function showScale(sid){
+  const s = S.sheets.find(x=>x.id===sid);
+  S.tab="element"; S.elementId=null; S.sel=null;
+  S.pending = {kind:"scaleinfo", sheet:s}; renderTabs(); renderPanel();
+}
+function openSheet(sid, focus){
+  const s = S.sheets.find(x=>x.id===sid); if (!s) return;
+  if (S.sid !== sid){ S.sid=sid; S.sheet=s; S.pts=[]; S.holes=[]; S.sel=null; S.similar=null; S.boxRes=null; S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; $("#tiles").innerHTML=""; tileEls.clear();
+    $("#tracekey").innerHTML='<option value="solid">all solid lines</option>';
+    api("/api/index",{sid}).then(()=>{ if(S.sid===sid) loadStyles(); }).catch(()=>{});
+    if (!S.grid[sid]) api("/api/grids",{sid}).then(g=>{ S.grid[sid]=g; if(S.sid===sid) drawOverlay(); }).catch(()=>{}); }
+  renderSheets();
+  if (focus) zoomTo(focus); else fit();
+  setHint();
+}
+function fit(){
+  const v=$("#view").getBoundingClientRect(), s=S.sheet; if(!s) return;
+  const k=Math.min(v.width/s.w, (v.height-30)/s.h)*0.98;
+  S.view={s:k, ox:(v.width-s.w*k)/2, oy:(v.height-30-s.h*k)/2}; draw();
+}
+function zoomTo(b){
+  const v=$("#view").getBoundingClientRect();
+  const w=Math.max(b[2]-b[0],8), h=Math.max(b[3]-b[1],8);
+  const k=Math.min(v.width/(w*3), (v.height-30)/(h*3), 24);
+  S.view={s:k, ox:v.width/2-(b[0]+b[2])/2*k, oy:(v.height-30)/2-(b[1]+b[3])/2*k}; draw();
+}
+$("#fit").onclick = fit;
+
+// ---------------- tiles ----------------
+const tileEls = new Map();
+function drawTiles(){
+  const s=S.sheet; if(!s) return;
+  const v=$("#view").getBoundingClientRect(), {s:k,ox,oy}=S.view, dpr=window.devicePixelRatio||1;
+  const want = new Set();
+  const layer = (L) => {
+    const span = 512/Math.pow(2,L);
+    const x0=Math.max(0,Math.floor((-ox)/k/span)), y0=Math.max(0,Math.floor((-oy)/k/span));
+    const x1=Math.min(Math.ceil(s.w/span)-1, Math.floor((v.width-ox)/k/span)), y1=Math.min(Math.ceil(s.h/span)-1, Math.floor((v.height-oy)/k/span));
+    for(let tx=x0;tx<=x1;tx++) for(let ty=y0;ty<=y1;ty++){
+      const key=`${S.sid}/${L}/${tx}/${ty}`; want.add(key);
+      let im=tileEls.get(key);
+      if(!im){ im=new Image(); im.src=`/api/tile/${key}.png`; im.style.zIndex = L+10; im.draggable=false; $("#tiles").appendChild(im); tileEls.set(key,im); }
+      im.style.left=(ox+tx*span*k)+"px"; im.style.top=(oy+ty*span*k)+"px";
+      im.style.width=(span*k)+"px"; im.style.height=(span*k)+"px";
+    }
+  };
+  layer(-2);                                    // the whole sheet, always under, never blank
+  const L = Math.max(-3, Math.min(5, Math.ceil(Math.log2(k*dpr))));
+  if (L > -2) layer(L);
+  for (const [key,im] of tileEls){ if(!want.has(key)){ im.remove(); tileEls.delete(key);} }
+}
+
+// ---------------- overlay ----------------
+const P = (x,y) => [S.view.ox + x*S.view.s, S.view.oy + y*S.view.s];
+const ring = pts => pts.map((p,i)=>`${i?"L":"M"}${P(p[0]??p.x,p[1]??p.y).join(",")}`).join("")+"Z";
+const pline = pts => pts.map((p,i)=>`${i?"L":"M"}${P(p[0]??p.x,p[1]??p.y).join(",")}`).join("");
+function shapePath(pts, closed){        // points may carry an arc "via"
+  let d=""; pts.forEach((p,i)=>{
+    const [x,y]=P(p.x,p.y);
+    if(!i){ d+=`M${x},${y}`; return; }
+    if(p.via){ const a=pts[i-1]; const arc=arcPts(a,p.via,p); arc.forEach(q=>{const [qx,qy]=P(q[0],q[1]); d+=`L${qx},${qy}`;}); }
+    else d+=`L${x},${y}`;
+  });
+  if(closed && pts.length>2){ const p=pts[0]; if(p.via){ arcPts(pts[pts.length-1],p.via,p).forEach(q=>{const [qx,qy]=P(q[0],q[1]); d+=`L${qx},${qy}`;}); } d+="Z"; }
+  return d;
+}
+function arcPts(a,m,b){
+  const ax=a.x,ay=a.y,mx=m.x,my=m.y,bx=b.x,by=b.y;
+  const d=2*(ax*(my-by)+mx*(by-ay)+bx*(ay-my)); if(Math.abs(d)<1e-9) return [[bx,by]];
+  const a2=ax*ax+ay*ay,m2=mx*mx+my*my,b2=bx*bx+by*by;
+  const cx=(a2*(my-by)+m2*(by-ay)+b2*(ay-my))/d, cy=(a2*(bx-mx)+m2*(ax-bx)+b2*(mx-ax))/d, r=Math.hypot(ax-cx,ay-cy);
+  const t0=Math.atan2(ay-cy,ax-cx), tm=Math.atan2(my-cy,mx-cx), t1=Math.atan2(by-cy,bx-cx);
+  const ccw=t=>((t-t0)%(2*Math.PI)+2*Math.PI)%(2*Math.PI); let sw=ccw(t1); if(ccw(tm)>sw) sw-=2*Math.PI;
+  const n=Math.max(4,Math.ceil(Math.abs(sw)/0.05)); const out=[];
+  for(let i=1;i<=n;i++){ const t=t0+sw*i/n; out.push([cx+r*Math.cos(t), cy+r*Math.sin(t)]); } return out;
+}
+function centroid(pts){ let x=0,y=0; pts.forEach(p=>{x+=(p.x??p[0]); y+=(p.y??p[1]);}); return [x/pts.length, y/pts.length]; }
+
+function drawOverlay(){
+  const ov=$("#ov"); if(!S.sheet){ ov.innerHTML=""; return; }
+  let h="";
+  const G=S.grid[S.sid];
+  if (S.showGrids && G) G.grids.forEach(g=>{ const [ax,ay]=P(g.a[0],g.a[1]),[bx,by]=P(g.b[0],g.b[1]);
+    h+=`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="#0277bd" stroke-width="1" stroke-dasharray="10 4 2 4" opacity=".55"/>`;
+    [[ax,ay],[bx,by]].forEach(([x,y],i)=>{ if(i&&g.one_end) return; h+=`<circle cx="${x}" cy="${y}" r="11" fill="#0277bd"/><text x="${x}" y="${y+4}" font-size="12" font-weight="700" text-anchor="middle" fill="#fff">${esc(g.label)}</text>`; }); });
+  const st=S.state, grp=S.filterGroup!=null ? st.groups.find(g=>g.id===S.filterGroup) : null;
+  for (const e of (st?.elements||[])){
+    const ms=e.measurements.filter(m=>m.sheet_id===S.sid); if(!ms.length) continue;
+    const faded = grp && !grp.elements.includes(e.id);
+    const col = grp ? grp.colour : (TYPE_COLOURS[e.type]||"#444");
+    const sel = e.id===S.elementId, op = faded?0.12:1;
+    let labelAt=null;
+    for (const m of ms){
+      const flash = S.flash===m.id;
+      if (m.kind==="area"){
+        let d=shapePath(m.points,true); m.holes.forEach(hh=>d+=shapePath(hh,true));
+        h+=`<path d="${d}" fill="${col}" fill-opacity="${faded?0.04:(sel?0.38:0.22)}" fill-rule="evenodd" stroke="${col}" stroke-width="${sel||flash?2.5:1.5}" opacity="${op}"/>`;
+        labelAt = labelAt || centroid(m.points);
+      } else if (m.kind==="line"||m.kind==="polyline"){
+        h+=`<path d="${shapePath(m.points,false)}" fill="none" stroke="${col}" stroke-width="${sel||flash?4:3}" stroke-linecap="round" opacity="${op*0.85}"/>`;
+        labelAt = labelAt || [m.points[0].x, m.points[0].y];
+      } else if (m.kind==="count"){
+        m.points.forEach((p,i)=>{ const [x,y]=P(p.x,p.y); h+=`<circle cx="${x}" cy="${y}" r="${sel?8:6}" fill="${col}" fill-opacity=".85" stroke="#fff" stroke-width="1.5" opacity="${op}"/><text x="${x}" y="${y+3.5}" font-size="9" text-anchor="middle" fill="#fff" opacity="${op}">${i+1}</text>`; });
+        labelAt = labelAt || [m.points[0].x, m.points[0].y-6];
+      }
+    }
+    if (labelAt && !faded){ const [x,y]=P(labelAt[0],labelAt[1]); h+=`<text x="${x}" y="${y-6}" font-size="12" font-weight="700" text-anchor="middle" fill="${col}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(e.name)}</text>`; }
+  }
+  if (S.similar){
+    if (S.similar.regions) S.similar.regions.forEach(r=>r.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="#00bcd4" fill-opacity=".35" fill-rule="evenodd" stroke="#008ba3" stroke-width="1.5"/>`; }));
+    if (S.similar.lines) h+=`<path d="${S.similar.lines.map(pline).join("")}" fill="none" stroke="#00bcd4" stroke-width="2"/>`;
+  }
+  if (S.sel){
+    const s=S.sel;
+    if (s.rings) s.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="#00e5ff" fill-opacity=".45" fill-rule="evenodd" stroke="#0091ea" stroke-width="2.5"/>`; });
+    if (s.lines) h+=`<path d="${s.lines.map(pline).join("")}" fill="none" stroke="#00b0ff" stroke-width="4" stroke-linecap="round"/>`;
+    if (s.what==="text"){ const [x0,y0]=P(s.bbox[0],s.bbox[1]),[x1,y1]=P(s.bbox[2],s.bbox[3]); h+=`<rect x="${x0-2}" y="${y0-2}" width="${x1-x0+4}" height="${y1-y0+4}" fill="none" stroke="#00b0ff" stroke-width="2.5"/>`; }
+  }
+  if (S.boxRes){
+    S.boxRes.rings.forEach(g=>{ h+=`<path d="${ring(g.outer)}" fill="#00e5ff" fill-opacity=".35" stroke="#0091ea"/>`; });
+    if (S.boxRes.lines_drawn.length) h+=`<path d="${S.boxRes.lines_drawn.map(pline).join("")}" fill="none" stroke="#00b0ff" stroke-width="1.6"/>`;
+  }
+  if (S.drag && S.drag.box){ const [x0,y0]=[Math.min(S.drag.x0,S.drag.x1),Math.min(S.drag.y0,S.drag.y1)]; h+=`<rect x="${x0}" y="${y0}" width="${Math.abs(S.drag.x1-S.drag.x0)}" height="${Math.abs(S.drag.y1-S.drag.y0)}" fill="#1f6feb" fill-opacity=".08" stroke="#1f6feb" stroke-dasharray="5 3"/>`; }
+  // the shape being drawn
+  if (S.lastArea && S.tool==="hole"){ let d=shapePath(S.lastArea,true); S.holes.forEach(x=>d+=shapePath(x,true)); h+=`<path d="${d}" fill="#ff9800" fill-opacity=".25" fill-rule="evenodd" stroke="#e65100" stroke-width="2"/>`; }
+  if (S.pending?.kind==="shape" || S.pending?.kind==="scale"){
+    const pp=S.pending; const closed = pp.tool==="area";
+    let d=shapePath(pp.pts, closed); (pp.holes||[]).forEach(x=>d+=shapePath(x,true));
+    h+=`<path d="${d}" fill="${closed?"#ff9800":"none"}" fill-opacity=".25" fill-rule="evenodd" stroke="#e65100" stroke-width="3"/>`;
+    pp.pts.forEach(q=>{ const [x,y]=P(q.x,q.y); h+=`<circle cx="${x}" cy="${y}" r="3.5" fill="#e65100"/>`; });
+  }
+  if (S.pts.length){
+    const pts = S.cursor && !S.pending ? [...S.pts, S.cursor] : S.pts;
+    const closed = (S.tool==="area"||S.tool==="hole") && pts.length>2;
+    h+=`<path d="${shapePath(pts,closed)}" fill="${closed?"#ff9800":"none"}" fill-opacity=".2" stroke="#e65100" stroke-width="2.2" stroke-dasharray="${S.cursor?"":""}"/>`;
+    S.pts.forEach(p=>{ const [x,y]=P(p.x,p.y); h+=`<circle cx="${x}" cy="${y}" r="3.5" fill="#e65100"/>`; if(p.via){ const [vx,vy]=P(p.via.x,p.via.y); h+=`<circle cx="${vx}" cy="${vy}" r="3" fill="#fff" stroke="#e65100"/>`; } });
+  }
+  if (S.tool==="trace" && S.hoverTrace){
+    const t=S.hoverTrace;
+    if (t.ok) t.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="#00c853" fill-opacity=".25" fill-rule="evenodd" stroke="#00a843" stroke-width="2.5"/>`; });
+    (t.ok?t.closed_gaps:t.gaps||[]).forEach(g=>{ const [x0,y0]=P(g.a[0],g.a[1]),[x1,y1]=P(g.b[0],g.b[1]); h+=`<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${t.ok?"#ff9800":"#e53935"}" stroke-width="4" stroke-linecap="round"/><circle cx="${x0}" cy="${y0}" r="5" fill="none" stroke="#e53935" stroke-width="2"/>`; });
+  }
+  if (S.shapes) S.shapes.forEach((sh,i)=>{ if(sh.same) return; sh.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="${sh.tick?"#00bcd4":"#999"}" fill-opacity="${sh.tick?.35:.15}" fill-rule="evenodd" stroke="#008ba3" stroke-width="1.5"/>`; });
+    const c=P((sh.bbox[0]+sh.bbox[2])/2,(sh.bbox[1]+sh.bbox[3])/2); h+=`<text x="${c[0]}" y="${c[1]+4}" font-size="11" font-weight="700" text-anchor="middle" fill="#006978" stroke="#fff" stroke-width="3" paint-order="stroke">${i+1}</text>`; });
+  if (S.split){
+    const cols={top:"#d62728",bottom:"#1f77b4",left:"#2ca02c",right:"#9467bd"};
+    S.split.walls.forEach(w=>{ w.rings.forEach(g=>{ let d=ring(g.outer); g.holes.forEach(x=>d+=ring(x)); h+=`<path d="${d}" fill="${cols[w.face]}" fill-opacity=".45" fill-rule="evenodd" stroke="${cols[w.face]}" stroke-width="2"/>`; });
+      const r=w.rings[0].outer, xs=r.map(p=>p[0]), ys=r.map(p=>p[1]); const [x,y]=P((Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2);
+      h+=`<text x="${x}" y="${y+4}" font-size="13" font-weight="700" text-anchor="middle" fill="${cols[w.face]}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(S.split.names[w.face]||w.name)}</text>`; });
+    S.split.pieces.forEach(pc=>pc.rings.forEach(g=>{ h+=`<path d="${ring(g.outer)}" fill="${cols[pc.face]}" fill-opacity=".25" stroke="${cols[pc.face]}" stroke-dasharray="4 3" stroke-width="2"/>`; }));
+  }
+  if (S.reshape){
+    const r=S.reshape; let d=shapePath(r.points, r.closed); (r.holes||[]).forEach(x=>d+=shapePath(x,true));
+    h+=`<path d="${d}" fill="${r.closed?"#ff9800":"none"}" fill-opacity=".2" fill-rule="evenodd" stroke="#e65100" stroke-width="2.5"/>`;
+    r.points.forEach((q,i)=>{ const [x,y]=P(q.x,q.y); h+=`<rect data-handle="${i}" x="${x-6}" y="${y-6}" width="12" height="12" fill="#fff" stroke="#e65100" stroke-width="2.5" style="cursor:move;pointer-events:all"/>`; });
+  }
+  if (S.markBoxes) S.markBoxes.forEach(b=>{ const [x0,y0]=P(b[0],b[1]),[x1,y1]=P(b[2],b[3]); h+=`<rect x="${x0-4}" y="${y0-4}" width="${x1-x0+8}" height="${y1-y0+8}" rx="4" fill="#ffeb3b" fill-opacity=".45" stroke="#f57f17" stroke-width="2.5"/>`; });
+  if (S.flashBox){ const [x0,y0]=P(S.flashBox[0],S.flashBox[1]),[x1,y1]=P(S.flashBox[2],S.flashBox[3]); h+=`<rect x="${x0}" y="${y0}" width="${x1-x0}" height="${y1-y0}" fill="#ffeb3b" fill-opacity=".25" stroke="#f57f17" stroke-width="3"/>`; }
+  if (S.snapPt && S.tool!=="select"){ const [x,y]=P(S.snapPt.x,S.snapPt.y); h+= S.snapPt.kind==="corner" ? `<rect x="${x-5}" y="${y-5}" width="10" height="10" fill="none" stroke="#00c853" stroke-width="2"/>` : S.snapPt.kind==="middle" ? `<path d="M${x-6},${y+5}L${x},${y-6}L${x+6},${y+5}Z" fill="none" stroke="#00c853" stroke-width="2"/>` : `<path d="M${x-5},${y-5}L${x+5},${y+5}M${x+5},${y-5}L${x-5},${y+5}" stroke="#00c853" stroke-width="2"/>`; }
+  ov.innerHTML=h;
+}
+function draw(){ drawTiles(); drawOverlay(); }
+window.addEventListener("resize", draw);
+
+// ---------------- mouse ----------------
+const view=$("#view");
+const toSheet = (cx,cy) => { const r=view.getBoundingClientRect(); return {x:(cx-r.left-S.view.ox)/S.view.s, y:(cy-r.top-S.view.oy)/S.view.s, px:cx-r.left, py:cy-r.top}; };
+view.addEventListener("wheel", e=>{
+  e.preventDefault(); if(!S.sheet) return;
+  const r=view.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top;
+  const f=Math.exp(-(e.deltaMode?e.deltaY*16:e.deltaY)*0.0022), k=Math.max(0.05,Math.min(48,S.view.s*f)), q=k/S.view.s;
+  S.view={s:k, ox:mx-(mx-S.view.ox)*q, oy:my-(my-S.view.oy)*q}; draw();
+},{passive:false});
+let snapTimer=null;
+view.addEventListener("mousemove", e=>{
+  if(!S.sheet) return;
+  const p=toSheet(e.clientX,e.clientY);
+  const mm = S.sheet.mm_per_pt ? `${fmt(p.x*S.sheet.mm_per_pt/1000,3)} , ${fmt(p.y*S.sheet.mm_per_pt/1000,3)} m on sheet` : "";
+  $("#cursor").textContent = `${S.sheet.number} · zoom ${Math.round(S.view.s*100)}% · ${mm}`;
+  if (S.drag?.handle!=null){ const q=S.snap&&S.snapPt?S.snapPt:p; S.reshape.points[S.drag.handle]={x:p.x,y:p.y}; S.reshape.dirty=true; drawOverlay(); return; }
+  if (S.drag){
+    if (S.drag.pan){ S.view.ox=S.drag.ox+(e.clientX-S.drag.cx); S.view.oy=S.drag.oy+(e.clientY-S.drag.cy); draw(); return; }
+    S.drag.x1=p.px; S.drag.y1=p.py; if (Math.hypot(S.drag.x1-S.drag.x0,S.drag.y1-S.drag.y0)>6) S.drag.box=true; drawOverlay(); return;
+  }
+  if (S.tool==="trace"){ hoverTrace(p); return; }
+  if (S.tool!=="select" && S.tool!=="count"){
+    let c={x:p.x,y:p.y};
+    if (e.shiftKey && S.pts.length) c=ortho(S.pts[S.pts.length-1], c);
+    S.cursor=c;
+    if (S.snap){ clearTimeout(snapTimer); snapTimer=setTimeout(async()=>{
+      const r=await api("/api/snap",{sid:S.sid,x:c.x,y:c.y,r:8/S.view.s}).catch(()=>null);
+      S.snapPt = r && r.kind ? r : null; $("#snapinfo").textContent = S.snapPt ? `snap: ${S.snapPt.kind}` : "";
+      if (S.snapPt && !(e.shiftKey && S.pts.length)) S.cursor={x:S.snapPt.x,y:S.snapPt.y};
+      drawOverlay(); }, 35); }
+    drawOverlay();
+  }
+});
+function ortho(a,c){ return Math.abs(c.x-a.x) > Math.abs(c.y-a.y) ? {x:c.x,y:a.y} : {x:a.x,y:c.y}; }
+view.addEventListener("mousedown", e=>{
+  if(!S.sheet) return;
+  if (e.button===1 || e.button===2 || e.code==="Space" || spaceDown || (S.tool!=="select" && e.button===0 && e.metaKey)){ S.drag={pan:true,cx:e.clientX,cy:e.clientY,ox:S.view.ox,oy:S.view.oy}; return; }
+  const hd=e.target.closest?.("[data-handle]"); if (hd && S.reshape){ S.drag={handle:+hd.dataset.handle}; e.stopPropagation(); return; }
+  if (S.tool==="select"){ const p=toSheet(e.clientX,e.clientY); S.drag={x0:p.px,y0:p.py,x1:p.px,y1:p.py,box:false,alt:e.altKey}; }
+});
+view.addEventListener("contextmenu", e=>e.preventDefault());
+let spaceDown=false;
+window.addEventListener("mouseup", async e=>{
+  const d=S.drag; S.drag=null; if(!d||d.pan) return;
+  if (d.handle!=null){ S.justDragged=true; setTimeout(()=>S.justDragged=false,50); renderPanel(); return; }
+  if (d.box){
+    const a=toSheetPx(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1)), b=toSheetPx(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
+    const rect=[a.x,a.y,b.x,b.y];
+    S.sel=null; S.similar=null;
+    S.boxRes = await api("/api/box",{sid:S.sid,rect});
+    S.boxRes.rect=rect;
+    S.boxRes.elements = (S.state?.elements||[]).filter(el=>el.measurements.some(m=>m.sheet_id===S.sid && m.points.length && m.points.every(p=>p.x>=rect[0]&&p.x<=rect[2]&&p.y>=rect[1]&&p.y<=rect[3])));
+    S.elementId=null; S.pending=null; S.tab="element"; renderTabs(); renderPanel(); drawOverlay(); return;
+  }
+  // a click with the select tool: an element's own drawing first, else what is drawn on the sheet
+  const p={x:(d.x0-S.view.ox)/S.view.s, y:(d.y0-S.view.oy)/S.view.s};
+  const hitEl = elementAt(p);
+  if (hitEl && !d.alt){ selectElement(hitEl.id); return; }
+  const r = await api("/api/pick",{sid:S.sid,x:p.x,y:p.y,tol:5/S.view.s,single:d.alt});
+  S.boxRes=null; S.similar=null; S.sel = r ? {...r, at:[p.x,p.y]} : null; S.elementId=null; S.pending=null;
+  if (S.wantSplit){ S.wantSplit=false; if (S.sel?.what==="fill" && S.sel.rings.some(x=>x.holes.length)){ S.tab="element"; renderTabs(); await splitCore(); return; }
+    toast("That isn't a core fill (a fill that goes round a shaft). Press Split core into walls again and click the core's grey walls."); }
+  S.tab="element"; renderTabs(); renderPanel(); drawOverlay();
+});
+const toSheetPx=(px,py)=>({x:(px-S.view.ox)/S.view.s, y:(py-S.view.oy)/S.view.s});
+function elementAt(p){
+  const tol=6/S.view.s;
+  for (const e of [...(S.state?.elements||[])].reverse()){
+    for (const m of e.measurements.filter(m=>m.sheet_id===S.sid)){
+      if (m.kind==="count" && m.points.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<tol*1.5)) return e;
+      if (m.kind==="area" && inPoly(p,m.points) && !m.holes.some(hh=>inPoly(p,hh))) return e;
+      if ((m.kind==="line"||m.kind==="polyline") && m.points.some((q,i)=>i && segDist(p,m.points[i-1],q)<tol)) return e;
+    }
+  }
+  return null;
+}
+function inPoly(p,pts){ let c=false; for(let i=0,j=pts.length-1;i<pts.length;j=i++){ const a=pts[i],b=pts[j]; if(((a.y>p.y)!==(b.y>p.y)) && p.x < (b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) c=!c; } return c; }
+function segDist(p,a,b){ const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy; const t=L?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/L)):0; return Math.hypot(a.x+t*dx-p.x,a.y+t*dy-p.y); }
+
+view.addEventListener("click", async e=>{
+  if(!S.sheet || S.tool==="select" || e.button!==0 || e.metaKey || S.justDragged) return;
+  if (S.tool==="trace"){ const p=toSheet(e.clientX,e.clientY); await takeTrace(p); return; }
+  const raw=toSheet(e.clientX,e.clientY);
+  let c = {x:raw.x,y:raw.y};
+  if (e.shiftKey && S.pts.length) c = ortho(S.pts[S.pts.length-1], c);
+  else if (S.snap && S.tool!=="count"){      // snap the click itself (not a stale hover result)
+    const r = await api("/api/snap",{sid:S.sid,x:c.x,y:c.y,r:8/S.view.s}).catch(()=>null);
+    if (r && r.kind) c = {x:r.x, y:r.y};
+  }
+  if (S.tool==="count"){
+    if (!S.elementId){ toast("Choose (or make) the element to count first: select it, or make one, then use Count."); return; }
+    const pt = S.snapPt && S.snap ? S.snapPt : {x:raw.x,y:raw.y};
+    try{ await api("/api/count",{id:S.elementId,sid:S.sid,x:raw.x,y:raw.y}); await refresh(); }catch(_){}
+    return;
+  }
+  if (S.pending && S.tool!=="hole") return;
+  if (e.altKey && S.tool!=="line" && S.pts.length){ S.arcVia = {x:c.x,y:c.y}; toast("Arc: now click where the arc ends", true); return; }
+  const pt={x:c.x,y:c.y}; if (S.arcVia){ pt.via=S.arcVia; S.arcVia=null; }
+  S.pts.push(pt);
+  if ((S.tool==="line"||S.tool==="scale") && S.pts.length===2) finishShape();
+  drawOverlay(); setHint();
+});
+view.addEventListener("dblclick", e=>{ if(S.tool==="polyline"||S.tool==="area"||S.tool==="hole"){ e.preventDefault(); S.pts.pop(); finishShape(); } });
+
+window.addEventListener("keydown", e=>{
+  if (e.target.tagName==="INPUT"||e.target.tagName==="SELECT"||e.target.tagName==="TEXTAREA") return;
+  if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="z"){ e.preventDefault(); e.shiftKey?redo():undo(); return; }
+  if (e.code==="Space"){ spaceDown=true; view.style.cursor="grab"; e.preventDefault(); return; }
+  if (S.pts.length && /^[0-9.]$/.test(e.key)){ S.typed+=e.key; setHint(); return; }
+  if (S.pts.length && e.key==="Backspace" && S.typed){ S.typed=S.typed.slice(0,-1); setHint(); return; }
+  if (e.key==="Enter"){ if (S.typed && S.pts.length) placeTyped(); else if (S.pts.length) finishShape(); return; }
+  if (e.key==="Escape"){ S.pourBreak=null; S.split=null; S.shapes=null; S.reshape=null; S.hoverTrace=null; S.pts=[]; S.typed=""; S.arcVia=null; S.sel=null; S.similar=null; S.boxRes=null; S.pending=null; drawOverlay(); renderPanel(); setHint(); return; }
+  if (e.key==="Backspace" && S.pts.length){ S.pts.pop(); drawOverlay(); return; }
+  const k={v:"select",l:"line",p:"polyline",a:"area",h:"hole",c:"count",k:"scale",t:"trace"}[e.key.toLowerCase()];
+  if (k && !e.metaKey && !e.ctrlKey){ setTool(k); return; }
+  if (e.key.toLowerCase()==="s" && !e.metaKey){ toggleSnap(); }
+  if (e.key.toLowerCase()==="f" && !e.metaKey){ fit(); }
+});
+window.addEventListener("keyup", e=>{ if(e.code==="Space"){ spaceDown=false; view.style.cursor="crosshair"; } });
+function placeTyped(){
+  // a typed length (mm on the drawing) along the direction of the cursor
+  const a=S.pts[S.pts.length-1], c=S.cursor||a, mm=parseFloat(S.typed); S.typed="";
+  if (!S.sheet.mm_per_pt || !(mm>0)){ setHint(); return; }
+  const L=Math.hypot(c.x-a.x,c.y-a.y)||1, d=mm/S.sheet.mm_per_pt;
+  S.pts.push({x:a.x+(c.x-a.x)/L*d, y:a.y+(c.y-a.y)/L*d});
+  if ((S.tool==="line"||S.tool==="scale") && S.pts.length===2) finishShape();
+  drawOverlay(); setHint();
+}
+
+// ---------------- tools ----------------
+function setTool(t){
+  if (t==="hole" && !S.lastArea){ toast("Draw an area first, then add its cut-outs."); return; }
+  if (S.pending && S.pending.kind!=="shape") S.pending=null;
+  S.tool=t; S.hoverTrace=null; if (t!=="hole") { S.pts=[]; } S.typed=""; S.cursor=null; S.snapPt=null;
+  document.querySelectorAll("#tools [data-tool]").forEach(b=>b.classList.toggle("on", b.dataset.tool===t));
+  view.style.cursor = t==="select" ? "default" : "crosshair"; setHint(); drawOverlay();
+}
+document.querySelectorAll("#tools [data-tool]").forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
+function toggleSnap(){ S.snap=!S.snap; $("#snapbtn").classList.toggle("on",S.snap); if(!S.snap){S.snapPt=null; drawOverlay();} }
+$("#snapbtn").onclick=toggleSnap;
+async function gotoGrid(){ const t=$("#gridgo").value.trim(); if(!t||!S.sid) return;
+  const r=await api("/api/grid/goto",{sid:S.sid,text:t}); zoomTo(r.bbox); S.flashBox=r.bbox; drawOverlay(); setTimeout(()=>{S.flashBox=null; drawOverlay();},3000); }
+$("#gridgobtn").onclick=gotoGrid; $("#gridgo").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); gotoGrid(); } e.stopPropagation(); };
+$("#gridbtn").onclick=()=>{ S.showGrids=!S.showGrids; $("#gridbtn").classList.toggle("on",S.showGrids); drawOverlay(); };
+$("#splitbtn").onclick=()=>{ setTool("select"); S.wantSplit=true; toast("Now click the grey wall fill of the core. QTM will split it into walls.", true); };
+function setHint(){
+  const t={select:"Click a fill, line or text to select it (Alt+click: one piece only). Drag a box to select an area. Click an element you made to open it.",
+    line:"Click two points. Type a length in mm and press Enter to place the second point.",
+    polyline:"Click points; Alt+click a point on a curve, then its end, for an arc. Double-click or Enter to finish. Shift locks 0/90°.",
+    area:"Click round the outline; Alt+click for an arc. Double-click or Enter to close it.",
+    hole:"Draw a cut-out inside the area; Enter to close it. Then draw another, or press Done in the panel.",
+    count:"Click each item once. A second click on the same item is refused.",
+    scale:"Click both ends of a written dimension; then type what the drawing says.",
+    trace:"Hover inside a shape: QTM shows the outline it would take (green). Click to take it. Red marks are gaps in the lines. Choose which lines it follows beside the button."}[S.tool];
+  $("#hinttext").innerHTML = esc(t) + (S.typed?` &nbsp; <b>typed: ${esc(S.typed)} mm (Enter)</b>`:"") + (S.pts.length?` &nbsp; ${S.pts.length} point${S.pts.length>1?"s":""} · Esc cancels`:"");
+}
+function finishShape(){
+  const pts=S.pts.slice(); S.cursor=null; S.typed="";
+  if (S.pourBreak){ const pb=S.pourBreak; S.pourBreak=null; S.pts=[];
+    if (pts.length<2){ toast("A pour break needs at least two points."); return; }
+    api(pb.pours?"/api/pour/split":"/api/element/split",{id:pb.eid, mid:pb.mid, points:pts}).then(async r=>{ await refresh();
+      toast(pb.pours?`Split into ${r.ids.length} pours. Their volumes add up to the whole.`:`Split into ${r.ids.length} parts. Open each one to give it its own name, type, sub-type and groups.`, true);
+      if (pb.pours){ S.tab="list"; renderTabs(); renderPanel(); } else selectElement(r.ids[0]); }).catch(()=>{});
+    setTool("select"); return; }
+  if (S.tool==="scale"){ if(pts.length<2) return; S.pending={kind:"scale", pts}; S.pts=[]; S.tab="element"; renderTabs(); renderPanel(); drawOverlay(); return; }
+  if (S.tool==="hole"){ if(pts.length<3) return; S.holes.push(pts); S.pts=[]; S.pending={kind:"shape", tool:"area", pts:S.lastArea, holes:S.holes.slice()}; renderPanel(); drawOverlay(); return; }
+  const need = S.tool==="area"?3:2; if (pts.length<need){ toast(`A ${S.tool} needs at least ${need} points.`); return; }
+  if (S.tool==="area"){ S.lastArea=pts; S.holes=[]; }
+  S.pending={kind:"shape", tool:S.tool==="line"?"line":S.tool, pts, holes:[]};
+  S.pts=[]; S.tab="element"; renderTabs(); renderPanel(); drawOverlay();
+}
+
+// ---------------- right panel ----------------
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{ S.tab=b.dataset.tab; renderTabs(); renderPanel(); });
+function renderTabs(){ document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on", b.dataset.tab===S.tab)); }
+function renderPanel(){
+  const p=$("#panel");
+  if (!S.state){ p.innerHTML='<div class="muted">Loading…</div>'; return; }
+  if (S.tab==="element") p.innerHTML = panelElement();
+  if (S.tab==="list") p.innerHTML = panelList();
+  if (S.tab==="questions") p.innerHTML = panelQuestions();
+  if (S.tab==="rules") p.innerHTML = panelRules();
+  if (S.tab==="history") panelHistory();
+}
+const typeOptions = (cur) => Object.keys(S.state.types).map(t=>`<option ${t===cur?"selected":""}>${esc(t)}</option>`).join("");
+function subOptions(type, cur){ const t=S.state.types[type]; return `<option value="">–</option>`+(t?t.subtypes:[]).map(s=>`<option ${s.name===cur?"selected":""}>${esc(s.name)}</option>`).join("")+`<option value="__new">+ new sub-type…</option>`; }
+function groupChips(sel){ return S.state.groups.map(g=>`<span class="chip ${sel.includes(g.id)?"on":""}" data-chip="${g.id}"><span class="sw" style="background:${g.colour}"></span>${esc(g.name)}</span>`).join(""); }
+
+function panelElement(){
+  if (S.pending?.kind==="scaleinfo"){ const s=S.pending.sheet; return `<h3>Scale of ${esc(s.number)}</h3><div class="box"><span class="st ${s.scale_status}">${s.scale_status}</span> ${esc(s.scale_text||"")}<div class="muted" style="margin-top:6px">${esc(s.scale_note)}</div><ul>${s.scale_checks.map(c=>`<li>${c.ok?"✓":"✗"} ${esc(c.what)}${c.ref?` <span class="src">(${esc(c.ref)})</span>`:""}${c.written_index!=null?` <button style="font-size:11px;padding:0 6px" onclick="removeCheck(${s.id},${c.written_index})">remove</button>`:""}</li>`).join("")}</ul>${s.scale_status!=="Verified"?`<div class="muted">To make it Verified, use <b>Check scale</b> on two written dimensions of this sheet.</div>`:""}</div>`; }
+  if (S.pending?.kind==="scale"){
+    return `<h3>Check the scale of ${esc(S.sheet.number)}</h3><div class="box"><div class="row"><label>The drawing says</label><input id="wmm" placeholder="mm, e.g. 2100" autofocus> mm</div>
+      <div class="row"><label>Where</label><input id="wnote" placeholder="e.g. lift shaft width on S6.02"></div>
+      <div class="row"><button class="primary" onclick="saveScale()">Check scale</button><button onclick="cancelPending()">Cancel</button></div></div>`;
+  }
+  if (S.pending?.kind==="shape") return pendingShape();
+  if (S.split) return splitView();
+  if (S.elementId){ const e=S.state.elements.find(x=>x.id===S.elementId); if (e) return elementView(e); }
+  if (S.boxRes) return boxView();
+  if (S.sel) return selView();
+  if (S.answering){ const a=S.state.elements.find(e=>e.id===S.answering); if (a) return `<h3>Show QTM where ${esc(a.name)} is</h3><div class="box think"><div class="says">Click ${esc(a.name)}'s outline on the drawing.</div><div class="src">${esc(a.name.split(" ")[0])} is written in the yellow box${a.hint?` (${esc(a.hint.sheet)}, ${esc(a.hint.grid)})`:""}. QTM will tell you what it sees there before anything is saved.</div><div class="row"><button onclick="S.answering=null;renderPanel()">Cancel</button></div></div>`; }
+  return `<div class="muted" style="padding:8px">Select something on the drawing, or draw with a tool. Elements you make appear in <b>List</b>.<br><br>
+    <div class="box" style="background:#e8f5e9;border-color:#81c784"><b>Measure it for me</b><br>
+    <b>✨ Trace a shape</b>: open a sheet, press the button, hover inside any outline (a slab, a pile cap, a column) and QTM shows it in green. Click to take it. Then <i>Find similar shapes</i> takes the others like it.<br>
+    <b>✨ Split core into walls</b>: press it, then click a core's grey wall fill. QTM names the walls from the tags and lets you choose who owns each corner.<br>
+    <b>Rules</b> tab: laps, covers and levels QTM read from the notes, to confirm.</div>
+    <b>Keys</b>: <span class="kbd">V</span> select, <span class="kbd">L</span> line, <span class="kbd">P</span> polyline, <span class="kbd">A</span> area, <span class="kbd">H</span> cut-out, <span class="kbd">C</span> count, <span class="kbd">K</span> check scale, <span class="kbd">S</span> snap, <span class="kbd">F</span> fit, <span class="kbd">Space</span>+drag pan, scroll to zoom, <span class="kbd">⌘Z</span> undo.</div>`;
+}
+function newElementForm(sug, prefix){
+  sug=sug||{}; const t=sug.type?.value||"wall"; const fl=S.state.types[t].fields;
+  return `<div class="box"><b>Make an element</b>
+    <div class="row"><label>Name</label><input id="${prefix}name" value="${esc(sug.name?.value||"")}" placeholder="e.g. CW1"></div>
+    ${sug.name?`<div class="src">suggested from ${esc(sug.name.source)} (Provisional until you accept)</div>`:""}
+    <div class="row"><label>Type</label><select id="${prefix}type" onchange="renderPanelKeep()">${typeOptions(t)}</select></div>
+    ${sug.type?`<div class="src">${esc(sug.type.source)}</div>`:""}
+    <div class="row"><label>Sub-type</label><select id="${prefix}sub">${subOptions(t, sug.subtype?.value)}</select></div>
+    <div class="row"><label>Level</label><input id="${prefix}level" value="${esc(sug.level?.value||"")}"></div>
+    <div class="row"><label>Zone</label><input id="${prefix}zone"></div>
+    ${fl.map(f=>`<div class="row"><label>${esc(f.label)}${f.unit?` (${esc(f.unit)})`:""}</label><input data-f="${f.key}" class="${prefix}f" value="${esc(sug[f.key]?.value??"")}"></div>${sug[f.key]?`<div class="src">${esc(sug[f.key].source)} (Provisional)</div>`:""}`).join("")}
+    <div class="row"><label>Groups</label><div id="${prefix}groups">${groupChips(S.state.groups.filter(g=>g.kind==="package").map(g=>g.id))}</div></div>
+  </div>`;
+}
+function readNewElement(prefix, sug){
+  const fields={};
+  document.querySelectorAll("."+prefix+"f").forEach(i=>{ if(i.value.trim()!==""){ const k=i.dataset.f; const v=i.value.trim();
+    fields[k] = (sug && sug[k] && String(sug[k].value)===v) ? {value:v, status:"Provisional", source:sug[k].source} : v; }});
+  let sub=$("#"+prefix+"sub").value; if (sub==="__new") sub="";
+  return {name:$("#"+prefix+"name").value.trim(), type:$("#"+prefix+"type").value, subtype:sub, level:$("#"+prefix+"level").value.trim(), zone:$("#"+prefix+"zone").value.trim(), fields,
+          groups:[...document.querySelectorAll("#"+prefix+"groups .chip.on")].map(c=>+c.dataset.chip)};
+}
+function selView(){
+  const s=S.sel; let info="";
+  if (s.what==="fill") info=`A fill${s.pieces>1?` joined from ${s.pieces} touching pieces`:""} (fill ${s.style.fill.join(", ")}). Alt+click to take one piece only.`;
+  if (s.what==="line") info=`A line (width ${s.style.width}, ${s.style.dashes&&s.style.dashes!=="[] 0"?"dashed":"solid"}).`;
+  if (s.what==="text") info=`Text: <b>${esc(s.text)}</b> (${esc(s.kind)})`;
+  const canMeasure = s.what!=="text";
+  return `<h3>Selection on ${esc(S.sheet.number)}</h3>${canMeasure?thinkCard(s):""}<div class="box">${info}
+     <div class="row">${s.what!=="text"?`<button onclick="selectSimilar()">Select similar</button>`:""}${s.what==="fill"&&s.rings.some(r=>r.holes.length)?`<button onclick="splitCore()">Split into walls</button>`:""}<button onclick="S.sel=null;renderPanel();drawOverlay()">Clear</button></div>
+     ${S.similar?`<div class="muted">Similar: <b>${S.similar.count}</b> ${S.similar.what==="fill"?"fills":"lines"} drawn the same way on this sheet (shown in blue).${S.similar.left_out&&Object.keys(S.similar.left_out).length?` Left out: ${Object.entries(S.similar.left_out).map(([k,v])=>`${v} in the ${k}`).join(", ")}.`:""}</div>`:""}</div>
+     ${canMeasure ? newElementForm(S.sel.sug, "n") + `<div class="row"><button class="primary" onclick="makeFromSel()">Make element from this</button>${lastEl()?`<button onclick="addSelTo(${lastEl().id})">Add to ${esc(lastEl().name)}</button>`:""}</div>` : ""}`;
+}
+function thinkCard(s){
+  const g=s.sug; if(!g) return `<div class="box think"><b>QTM is looking at what you picked…</b></div>`;
+  const ans = S.answering && S.state.elements.find(e=>e.id===S.answering);
+  const ex = (g.existing||[]);
+  const det = g.grid ? Object.values(g.grid.detail||{}).join("; ") : "";
+  let h = `<div class="box think"><div class="says">${esc(g.says||"")}</div>
+    ${g.grid?`<div class="src">${esc(det)} (${esc(g.grid.source)})</div>`:`<div class="src">No grid lines read on this sheet.</div>`}
+    ${g.name?`<div class="src">name: ${esc(g.name.source)}</div>`:""}${g.type?`<div class="src">type: ${esc(g.type.source)}</div>`:""}`;
+  const mk=(ans?.name||"").split(" ")[0];
+  if (ans && g.name && g.name.value!==mk && g.type?.value!=="slab") h += `<div class="todo u">QTM reads ${esc(g.name.value)} next to what you clicked, not ${esc(mk)}.${s.rings?.some(r=>r.holes.length)?" This fill goes round a shaft (a whole core): use ✨ Split core into walls to take one wall.":" Check before you say yes."}</div>`;
+  if (ans) h += `<div class="row"><button class="primary" onclick="answerWith(${ans.id})">✓ Yes, this is ${esc(ans.name)}</button><button onclick="S.answering=null;renderPanel()">No, stop</button></div><div class="muted">You pressed Show me for ${esc(ans.name)}. Click a different outline if this is not it.</div>`;
+  else if (ex.length) h += `<div class="row"><b>Already in your list:</b> ${ex.map(e=>`<button onclick="selectElement(${e.id})">Open ${esc(e.name)}</button>`).join("")}</div>`;
+  else h += `<div class="row"><button class="primary" onclick="makeFromSel()">✓ Yes, make it</button><span class="muted">or it is a…</span></div>
+    <div class="row" style="flex-wrap:wrap;gap:4px">${["wall","column","slab","beam","band beam","footing","pile cap","stair","lid","other"].filter(t=>S.state.types[t]&&t!==(g.type||{}).value).map(t=>`<button class="chipbtn" onclick="correctType('${t}')">${esc(t)}</button>`).join("")}</div>`;
+  return h + `</div>`;
+}
+function correctType(t){ const g=S.sel.sug; const was=(g.type||{}).value;
+  g.type={value:t, source:`you said it is a ${t}${was?` (QTM thought ${was})`:""}`}; g.corrected=was||"nothing";
+  if (t==="slab" && !/^slab/i.test(g.name?.value||"")) g.name={value:`Slab ${g.level?.value||""}`.trim(), source:"you said it is a slab"};
+  g.says=`You said: a ${t}${g.name?" "+g.name.value:""}${g.level?" on "+g.level.value:""}${g.grid?" at "+g.grid.value:""}. Check the name below and press Make element.`;
+  renderPanel(); setTimeout(()=>$("#nname")?.focus(),0); }
+async function answerWith(id){ const n=S.state.elements.find(e=>e.id===id)?.name; S.answering=null; await addSelTo(id); toast(`Added to ${n}. QTM now knows where it is.`, true); }
+function showMe(id){ const e=S.state.elements.find(x=>x.id===id); const h=e.hint; if(!h) return;
+  S.answering=id; S.elementId=null; S.sel=null; S.pending=null; setTool("select"); const pad=90; openSheet(h.sid,[h.bbox[0]-pad,h.bbox[1]-pad,h.bbox[2]+pad,h.bbox[3]+pad]); S.markBoxes=[h.bbox]; drawOverlay(); setTimeout(()=>{S.markBoxes=null; drawOverlay();},6000);
+  S.tab="element"; renderTabs(); renderPanel(); toast(`${e.name} is written here (${h.grid||h.sheet}). Click its outline and QTM will check it with you.`, true); }
+let _lastEl=null; const lastEl=()=>_lastEl&&S.state.elements.find(e=>e.id===_lastEl);
+function boxView(){
+  const b=S.boxRes;
+  return `<h3>Box selection</h3><div class="box">Picked <b>${b.lines}</b> lines, <b>${b.fills}</b> fills and <b>${b.texts}</b> texts.
+    ${b.words.length?`<div class="src">Text read: ${b.words.map(esc).join(", ")}</div>`:""}</div>
+    <div class="box"><b>${b.elements.length}</b> of your elements are inside the box${b.elements.length?": "+b.elements.map(e=>esc(e.name)).join(", "):""}.
+    ${b.elements.length?`<div class="row"><select id="boxgroup">${S.state.groups.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select><button class="primary" onclick="boxToGroup()">Add to group</button></div>`:""}</div>`;
+}
+function pendingShape(){
+  const p=S.pending; const kind=p.tool;
+  const e=lastEl();
+  const role = kind==="area" ? "plan" : "length";
+  return `<h3>You drew ${kind==="area"?"an area":"a "+kind}</h3>
+   <div class="box"><div class="muted">QTM measures it from the drawing's vectors when you save it.${kind==="area"&&p.holes.length?` ${p.holes.length} cut-out(s).`:""}</div>
+   ${p.how==="traced"?`<div class="src">Traced from the drawing's lines${p.closed_gaps?.length?`; QTM closed ${p.closed_gaps.length} small gap(s) under 1 mm on paper (orange)`:""}. It stays Provisional until a written dimension on this sheet agrees.</div>
+     <div class="row"><button onclick="findShapes()">Find similar shapes</button></div>${shapesBox()}`:""}
+   ${kind==="area"?`<div class="row"><button onclick="setTool('hole')">Add a cut-out</button></div>`:""}
+   <div class="row"><label>It measures</label><select id="prole">${(kind==="area"?["plan","opening"]:["length","height"]).map(r=>`<option ${r===role?"selected":""}>${r}</option>`).join("")}</select></div>
+   ${kind!=="area"?`<div class="row"><label>Written dimension</label><input id="pwritten" placeholder="mm, if the drawing gives one"></div><div class="src">QTM compares the two and raises a question if they disagree.</div>`:""}</div>
+   ${e?`<div class="row"><button class="primary" onclick="saveShape(${e.id})">Add to ${esc(e.name)}</button><span class="muted">or make a new element:</span></div>`:""}
+   ${newElementForm(p.sug, "s")}
+   <div class="row"><button class="${e?"":"primary"}" onclick="saveShape(null)">Make element${S.shapes&&S.shapes.some(x=>x.tick&&!x.same)?`s (this + ${S.shapes.filter(x=>x.tick&&!x.same).length} ticked)`:""}</button><button onclick="cancelPending()">Cancel</button></div>`;
+}
+function elementView(e){
+  const fl=S.state.types[e.type]; const fields=[...(fl?.fields||[]), ...((fl?.subtypes.find(s=>s.name===e.subtype)||{}).fields||[])];
+  const ms=e.measurements;
+  return `<h3 style="display:flex;align-items:center;gap:6px">Element <span class="st ${e.status}">${e.status}</span><span style="flex:1"></span><button onclick="S.elementId=null;renderPanel();drawOverlay()">Close</button></h3>
+  <div class="box">
+    <div class="row"><label>Name</label><input id="ename" value="${esc(e.name)}" onchange="upd('name',this.value)"></div>
+    <div class="row"><label>Type</label><select onchange="upd('type',this.value)">${typeOptions(e.type)}</select></div>
+    <div class="row"><label>Sub-type</label><select onchange="subChange(this,'${esc(e.type)}')">${subOptions(e.type,e.subtype)}</select></div>
+    ${e.subtype?`<div class="row"><label></label><button style="font-size:11px" onclick="newSubField('${esc(e.type)}','${esc(e.subtype)}')">+ add a field to “${esc(e.subtype)}”</button></div>`:""}
+    <div class="row"><label>Level</label><input value="${esc(e.level||"")}" onchange="upd('level',this.value)"></div>
+    <div class="row"><label>Zone</label><input value="${esc(e.zone||"")}" onchange="upd('zone',this.value)"></div>
+    ${fields.map(f=>{ const v=e.fields[f.key]; return `<div class="row"><label>${esc(f.label)}${f.unit?` (${esc(f.unit)})`:""}${f.required?" *":""}</label><input value="${esc(v?.value??"")}" onchange="setField('${f.key}',this.value)">
+      ${v&&v.status!=="Verified"?`<button onclick="acceptField('${f.key}')">Accept</button>`:""}</div>${v?`<div class="src">${esc(v.source||"")} · ${esc(v.status)}</div>`:""}`; }).join("")}
+    <div class="row"><label>Groups</label><div>${groupChips(e.groups).replace(/data-chip/g,'data-egroup')}</div></div>
+  </div>
+  ${whereBox(e)}
+  <div class="box"><b>Measurements</b> (${ms.length})
+    ${ms.map(m=>`<div style="margin:6px 0;padding-top:6px;border-top:1px solid #eef0f3">
+      <span class="st ${m.status}">${m.status}</span> <b>${esc(m.role||m.kind)}</b>: ${m.kind==="count"?`${m.count} counted`:m.kind==="typed"?`${esc(m.dims)} typed${m.label?` (${esc(m.label)})`:""}`:m.area_m2!=null?`${fmt(m.area_m2,3)} m² (perimeter ${fmt(m.perimeter_m,3)} m)${m.outline_m2!=null?`<div class="src">outline ${fmt(m.outline_m2,3)} m² less cut-out${m.cutouts_m2.length>1?"s":""} ${m.cutouts_m2.map(x=>fmt(x,3)).join(" + ")} m² = ${fmt(m.area_m2,3)} m²</div>`:""}`:`${fmt(m.length_m,3)} m`}
+      ${m.kind!=="typed"?`<div class="src">${esc(m.kind)} on ${esc(m.sheet)} rev ${esc(m.revision??"?")} · ${esc(m.how)} · ${esc(m.created_at)}</div>`:""}
+      ${m.check?`<div class="src">written ${fmt(m.check.written,0)} mm, measured ${fmt(m.check.measured,0)} mm: ${m.check.ok?"agrees":"<b style='color:#c62828'>conflict</b>"}</div>`:""}
+      ${m.issues.map(i=>`<div class="todo">${esc(i)}</div>`).join("")}
+      ${m.conflict?`<div class="row"><button onclick="conflict(${m.id},'written')">Use the written figure</button><button onclick="conflict(${m.id},'measured')">Keep measured</button></div>`:""}
+      <div class="row">${m.sheet_id?`<button onclick="showMeasurement(${e.id},${m.id})">Show on drawing</button>`:""}${m.sheet_id&&m.kind!=="count"?(S.reshape?.mid===m.id?`<button class="primary" onclick="saveReshape()">Save the new shape</button><button onclick="S.reshape=null;renderPanel();drawOverlay()">Cancel</button>`:`<button onclick="startReshape(${e.id},${m.id})">Reshape</button>`):""}<button class="danger" onclick="delMeasurement(${m.id})">Remove</button></div></div>`).join("")}
+    ${ms.some(m=>m.kind==="area"&&m.role==="plan")?`<div class="row"><button onclick="startPourBreak(${e.id},${ms.find(m=>m.kind==="area"&&m.role==="plan").id},false)" title="Cut this element into parts, each with its own type, sub-type and groups">✂ Split into parts</button><button onclick="startPourBreak(${e.id},${ms.find(m=>m.kind==="area"&&m.role==="plan").id},true)">Draw a pour break</button></div>`:""}
+    <div class="row" style="margin-top:8px"><button onclick="typedOpening(${e.id})">+ Opening W × H</button><button onclick="typedLength(${e.id})">+ Typed length</button></div>
+    <div class="muted">To add a drawn measurement, draw it with Line, Polyline, Area or Count while this element is open, on any sheet.</div>
+  </div>
+  <div class="box"><b>Reinforcement</b> ${(e.fields.bars?.value||[]).length?"":'<span class="muted">no bars yet</span>'}
+    ${(e.fields.bars?.value||[]).map((b,i)=>{ const w=e.bars.find(x=>x.label===(b.label||`${b.bar} set ${i+1}`)); return `<div class="qline">${esc(b.label||b.bar)}: ${w?esc(e.lines.find(l=>l.package==="Reo"&&l.what===w.label)?.sum||""):'<span style="color:#c62828">waiting for a rule (see below)</span>'} <button style="font-size:11px;padding:0 5px" onclick="delBars(${e.id},${i})">✕</button></div>`; }).join("")}
+    <div class="row" style="flex-wrap:wrap;gap:4px"><select id="bbar">${["N10","N12","N16","N20","N24","N28","N32","N36"].map(b=>`<option ${b==="N16"?"selected":""}>${b}</option>`).join("")}</select>
+      <input id="bsp" placeholder="@ mm" style="width:52px"><input id="brun" placeholder="along m" style="width:62px"><span class="muted">or</span><input id="bn" placeholder="no." style="width:40px">
+      <input id="blen" placeholder="length m" style="width:66px"><label class="muted"><input type="checkbox" id="bh"> = height</label>
+      <input id="blaps" placeholder="laps" style="width:40px"><input id="bcogs" placeholder="cogs" style="width:40px"><input id="bslab" placeholder="slab mm" style="width:58px">
+      <input id="blabel" placeholder="label, e.g. vertical EF" style="width:140px"><button onclick="addBars(${e.id})">+ Add bars</button></div>
+    <div class="src">Count = run ÷ spacing + 1. Laps and cogs come from the Rules tab.</div></div>
+  <div class="box"><b>Quantities</b>
+    ${["Pour","Form","Reo"].map(p=>e.sums[p]?`<div style="margin-top:6px"><b>${p}</b>: <span class="qline">${esc(e.sums[p])}</span></div>`:"").join("")}
+    ${e.lines.map(l=>`<div class="qline">${esc(l.package)} · ${esc(l.what)}: ${esc(l.sum)}</div>`).join("")||'<div class="muted">No quantities yet.</div>'}
+  </div>
+  ${e.todo.length?`<div class="box"><b>What QTM needs from you</b>${e.todo.map(t=>`<div class="todo ${e.blocking.includes(t)?"u":""}">${esc(t)}</div>`).join("")}</div>`:""}
+  <div class="row">${e.confirmed?`<button onclick="confirmEl(false)">Unconfirm</button><span class="muted">confirmed by ${esc(e.confirmed_by)} ${esc(e.confirmed_at)}</span>`:`<button class="primary" ${e.blocking.length?"disabled":""} onclick="confirmEl(true)">Confirm ${esc(e.name)}</button>`}<span style="flex:1"></span><button class="danger" onclick="delElement()">Delete element</button></div>`;
+}
+function whereBox(e){
+  const w=S.where[e.id];
+  if (w===undefined){ S.where[e.id]=null; api("/api/element/where",{id:e.id}).then(r=>{ S.where[e.id]=r; if(S.elementId===e.id) renderPanel(); }).catch(()=>{}); }
+  const g=e.grid||{};
+  return `<div class="box"><b>Where it is</b> ${g.text?`<span class="gridtag">${esc(g.text)}</span>${e.level?` <span class="muted">${esc(e.level)}</span>`:""}<div class="src">${esc(Object.values(g.detail||{}).join("; "))}, from the grid lines on ${esc(g.sheet||"")}</div>`:`<span class="muted">${e.measurements.some(m=>m.sheet_id)?"no grid lines on its sheet":"not on a drawing yet"}</span>`}
+   ${w?`${w.tagged.length?`<div class="src" style="margin-top:4px">${esc(e.name.split(" ")[0])} is written on: ${w.tagged.filter((t,i,a)=>a.findIndex(x=>x.sheet===t.sheet)===i).slice(0,8).map(t=>`<a href="#" onclick="showRef(${t.sid},[${t.bbox}]);return false">${esc(t.sheet)}${t.grid?` (${esc(t.grid)})`:""}</a>`).join(", ")}</div>`:""}
+      ${w.related.length?`<div class="src" style="margin-top:4px">Sections, elevations and details: ${w.related.map(r=>`<a href="#" title="${esc(r.why)}" onclick="openSheet(${r.sid});return false">${esc(r.sheet)}</a> <span class="muted">${esc(r.kind)}</span>`).join(", ")}<div class="muted">(they show the same grid lines${e.name?` or have ${esc(e.name.split(" ")[0])} written on them`:""}; hover a sheet to see why)</div></div>`:""}`:""}</div>`;
+}
+function panelList(){
+  const els=S.state.elements; const by=S.listGroup;
+  const key=e=> by==="none"?"":by==="grade"?((e.fields.grade||{}).value||"no grade"):by==="status"?e.status:(e[by]||`no ${by}`);
+  const groups={}; els.forEach(e=>(groups[key(e)]=groups[key(e)]||[]).push(e));
+  const q=e=>[e.totals.Pour.m3||0, e.totals.Form.m2||0, e.totals.Reo.kg||0];
+  let rows="";
+  for (const k of Object.keys(groups).sort()){
+    const g=groups[k]; const t=g.reduce((a,e)=>q(e).map((v,i)=>a[i]+v),[0,0,0]);
+    if (by!=="none") rows+=`<tr class="sub"><td colspan="3">${esc(k)} (${g.length})</td><td class="num">${fmt(t[0])}</td><td class="num">${fmt(t[1])}</td><td class="num">${fmt(t[2],1)}</td><td></td></tr>`;
+    rows+=g.map(e=>`<tr class="el ${e.id===S.elementId?"sel":""}" onclick="goElement(${e.id})"><td><b>${esc(e.name)}</b></td><td>${esc(e.type)}${e.subtype?` · ${esc(e.subtype)}`:""}</td><td>${esc(e.level||"")}</td><td class="num">${fmt(q(e)[0])}</td><td class="num">${fmt(q(e)[1])}</td><td class="num">${fmt(q(e)[2],1)}</td><td><span class="st ${e.status}">${e.status[0]}</span></td></tr>
+      <tr><td colspan="7" class="src" style="padding-top:0">${e.grid?.text?`<b>${esc(e.grid.text)}</b> · `:""}${[...new Set(e.measurements.filter(m=>m.kind!=="typed").map(m=>`${m.sheet} rev ${m.revision??"?"}`))].join(", ")||"typed values only"}</td></tr>`).join("");
+  }
+  const T=S.state.totals;
+  return `<div class="row"><label>Subtotal by</label><select onchange="S.listGroup=this.value;renderPanel()">${["level","type","grade","zone","status","none"].map(x=>`<option ${x===by?"selected":""}>${x}</option>`).join("")}</select></div>
+   <table><tr><th>Element</th><th>Type</th><th>Level</th><th class="num">m³</th><th class="num">m²</th><th class="num">kg</th><th></th></tr>${rows}
+   <tr class="sub"><td colspan="3">Grand total (all)</td><td class="num">${fmt(T.Pour.all)}</td><td class="num">${fmt(T.Form.all)}</td><td class="num">${fmt(T.Reo.all,1)}</td><td></td></tr></table>
+   <div class="box"><b>By status</b> (only Verified counts as verified)<table><tr><th></th><th class="num">m³</th><th class="num">m²</th><th class="num">kg</th></tr>
+   ${["Verified","Provisional","Unresolved"].map(s=>`<tr><td><span class="st ${s}">${s}</span></td><td class="num">${fmt(T.Pour[s])}</td><td class="num">${fmt(T.Form[s])}</td><td class="num">${fmt(T.Reo[s],1)}</td></tr>`).join("")}</table></div>`;
+}
+function panelQuestions(){
+  const els=S.state.elements.filter(e=>e.status!=="Verified");
+  if (!els.length) return `<div class="muted" style="padding:8px">Nothing open: every element is Verified.</div>`;
+  return `<div class="muted">${els.length} element${els.length>1?"s":""} not Verified. Each needs what is listed.</div>` + els.map(e=>`<div class="box"><div style="display:flex;gap:6px;align-items:center"><span class="st ${e.status}">${e.status}</span><b>${esc(e.name)}</b> <span class="muted">${esc(e.type)} · ${esc(e.level||"")}</span><span style="flex:1"></span>${e.hint?`<button class="primary" onclick="showMe(${e.id})">Show me</button>`:""}<button onclick="goElement(${e.id})">Open</button></div>
+     ${e.grid?.text?`<div class="src">${esc(e.grid.text)}</div>`:""}
+     ${e.todo.map(t=>`<div class="todo ${e.blocking.includes(t)?"u":""}">${esc(t)}</div>`).join("")}
+     ${e.measurements.filter(m=>m.conflict).map(m=>`<div class="row"><button onclick="S.elementId=${e.id};conflict(${m.id},'written')">Use written ${fmt(m.written_mm,0)} mm</button><button onclick="S.elementId=${e.id};conflict(${m.id},'measured')">Keep measured ${fmt(m.check.measured,0)} mm</button></div>`).join("")}</div>`).join("");
+}
+function panelRules(){
+  const rs=S.state.rules; const groups=[...new Set(rs.map(r=>r.group))];
+  const prov=rs.filter(r=>r.status==="Provisional"&&r.id);
+  const open=S.ruleOpen||(S.ruleOpen=new Set(["Levels","Laps","Cover","Ends","Starters","Heights","Deductions"]));
+  const ask=rs.filter(r=>r.value==null);
+  const val=r=>r.value==null?"":(r.kind==="yesno"?(r.value?"yes":"no"):r.value);
+  const row=r=>{ const id=`rv_${r.key.replace(/[^a-z0-9]/gi,"_")}_${r.scope}_${(r.scope_key||"").replace(/[^a-z0-9]/gi,"_")}`;
+    return `<div class="rrow"><div><b>${esc(r.label)}</b>${r.scope!=="project"?` <span class="chip on">${esc(r.scope)} ${esc(r.scope_key)}</span>`:""} <span class="st ${r.status}">${r.status}</span></div>
+     ${r.options?`<div class="todo u">The notes disagree. Choose: ${Object.entries(r.options).map(([v,w])=>`<button onclick="setRule('${r.key}','${esc(v)}','${r.scope}','${esc(r.scope_key)}')">${esc(v)}</button> <span class="src">(${esc(w)})</span>`).join(" ")}</div>`:""}
+     <div class="row"><input id="${id}" value="${esc(val(r))}" placeholder="${r.value==null?"not on the drawings: please enter":""}" style="flex:1">
+       <button onclick="setRule('${r.key}', document.getElementById('${id}').value,'${r.scope}','${esc(r.scope_key)}')">Save</button>
+       ${r.id&&r.status==="Provisional"?`<button onclick="confirmRule(${r.id})">Confirm</button>`:""}
+       ${r.id&&r.scope!=="project"?`<button class="danger" onclick="deleteRule(${r.id})">Delete</button>`:""}
+       ${r.scope==="project"?`<button title="A different value for one sheet only" onclick="sheetRule('${r.key}')">+ sheet</button>`:""}</div>
+     ${r.source?`<div class="src">${esc(r.source)}</div>`:""}
+     ${(r.refs||[]).slice(0,3).map(f=>`<button class="link" onclick="showRef(${f.sid},${JSON.stringify(f.bbox)})">show ${esc(f.sheet)}</button>`).join(" ")}</div>`; };
+  return `<h3>Project rules</h3>
+   <div class="muted">Read from the general notes and detail sheets where they are written; Provisional until you confirm. QTM never guesses a rule that is not on the drawings: it asks.${S.state.rules_loading?` <b>${esc(S.state.rules_loading)}…</b>`:""}</div>
+   <div class="row">${prov.length?`<button class="primary" onclick="confirmAll()">Confirm all ${prov.length} read from the notes</button>`:""}<button onclick="rereadRules()">Read the notes again</button></div>
+   ${S.ruleChanged?`<div class="box"><b>What changed</b>${S.ruleChanged.length?S.ruleChanged.map(c=>`<div class="qline">${esc(c)}</div>`).join(""):'<div class="muted">No quantity changed.</div>'}</div>`:""}
+   ${ask.length?`<div class="box"><b>QTM asks</b> (${ask.length}): ${ask.slice(0,12).map(r=>esc(r.label.split(" (")[0].split(",")[0])).join(" · ")}${ask.length>12?" …":""}</div>`:""}`+
+   groups.map(g=>{ const these=rs.filter(r=>r.group===g); const set=these.filter(r=>r.value!=null).length;
+     return `<div class="box"><div style="cursor:pointer" onclick="toggleRuleGroup('${g}')"><b>${open.has(g)?"▾":"▸"} ${esc(g)}</b> <span class="muted">${set} of ${these.length} set</span></div>${open.has(g)?these.map(row).join(""):""}</div>`; }).join("");
+}
+function toggleRuleGroup(g){ S.ruleOpen.has(g)?S.ruleOpen.delete(g):S.ruleOpen.add(g); renderPanel(); }
+async function setRule(k,v,scope,sk){ if(v===""||v==null) return; const r=await api("/api/rule",{key:k,value:v,scope:scope||"project",scope_key:sk||""}); S.ruleChanged=r.changed; toast(`Rule saved. ${r.changed.length} element${r.changed.length===1?"":"s"} changed.`, true); refresh(); }
+async function confirmRule(id){ const r=await api("/api/rule/confirm",{id}); S.ruleChanged=r.changed; refresh(); }
+async function confirmAll(){ const ids=S.state.rules.filter(r=>r.status==="Provisional"&&r.id).map(r=>r.id); const r=await api("/api/rule/confirm_all",{ids}); S.ruleChanged=r.changed; toast(`Confirmed ${ids.length} rules.`, true); refresh(); }
+async function deleteRule(id){ const r=await api("/api/rule/delete",{id}); S.ruleChanged=r.changed; toast("Rule deleted; elements fall back to the project rule.", true); refresh(); }
+async function sheetRule(k){ const sh=prompt("Which sheet only (e.g. S3.02)?", S.sheet?.number||""); if(!sh) return; const v=prompt(`Value for ${sh} only:`); if(v==null||v==="") return; setRule(k,v,"sheet",sh.trim().toUpperCase()); }
+async function rereadRules(){ const r=await api("/api/rules/read",{}); toast(`Read the notes on ${r.sheets.join(", ")}: ${r.added} new rule${r.added===1?"":"s"}.`, true); refresh(); }
+function showRef(sid,b){ openSheet(sid,b); S.flashBox=b; drawOverlay(); setTimeout(()=>{S.flashBox=null; drawOverlay();},4000); }
+async function panelHistory(){
+  const j=await api("/api/history"); const m=S.state.metrics;
+  $("#panel").innerHTML = `<div class="box">${m.elements} elements made · ${m.actions} actions · about ${m.minutes_working} min of work${m.seconds_per_element?` · ${m.seconds_per_element} s per element`:""}</div>
+    <div class="row"><a href="/api/corrections.csv"><button>Download the corrections log</button></a></div>
+    <table><tr><th>When</th><th>What</th></tr>${j.history.map(h=>`<tr style="${h.undone?"opacity:.45;text-decoration:line-through":""}"><td style="white-space:nowrap">${esc(h.at.slice(5,16))}</td><td>${esc(h.action)}</td></tr>`).join("")}</table>`;
+}
+
+// ---------------- panel actions ----------------
+window.renderPanelKeep = () => {  // type changed in a new-element form: keep what was typed
+  const prefix = S.pending?.kind==="shape" ? "s" : "n"; const cur=readNewElement(prefix, null);
+  const sug = {...(S.pending?.sug||S.sel?.sug||{})}; sug.type={value:cur.type, source:"you chose it"}; if(cur.name) sug.name={value:cur.name, source:"you typed it"};
+  if (S.pending?.kind==="shape") S.pending.sug=sug; else if (S.sel) S.sel.sug=sug; renderPanel();
+};
+document.addEventListener("click", e=>{
+  const c=e.target.closest("[data-chip]"); if (c){ c.classList.toggle("on"); return; }
+  const g=e.target.closest("[data-egroup]"); if (g){ const e2=S.state.elements.find(x=>x.id===S.elementId); const gid=+g.dataset.egroup;
+    api("/api/group/elements",{id:gid, elements:[S.elementId], add:!e2.groups.includes(gid)}).then(refresh); }
+});
+async function selectSimilar(){ S.similar=await api("/api/similar",{sid:S.sid, style:S.sel.style}); renderPanel(); drawOverlay(); }
+async function makeFromSel(){
+  const s=S.sel; const d=readNewElement("n", s.sug);
+  let m;
+  if (s.what==="fill"){ const r=s.rings[0]; m={kind:"area", sheet_id:S.sid, points:r.outer.map(p=>({x:p[0],y:p[1]})), holes:r.holes.map(h=>h.map(p=>({x:p[0],y:p[1]}))), how:"picked"}; if (s.rings.length>1) toast("This fill has several separate parts; only the first is taken. Alt+click a part to take it alone."); }
+  else { const longest=s.lines.reduce((a,b)=>b.length>a.length?b:a); m={kind:"polyline", sheet_id:S.sid, points:longest.map(p=>({x:p[0],y:p[1]})), how:"picked"}; }
+  const r=await api("/api/element/create",{...d, measurement:m});
+  S.sel=null; S.similar=null; await refresh(); selectElement(r.id);
+}
+async function addSelTo(id){
+  const s=S.sel; let m;
+  if (s.what==="fill"){ const r=s.rings[0]; m={kind:"area", sheet_id:S.sid, points:r.outer.map(p=>({x:p[0],y:p[1]})), holes:r.holes.map(h=>h.map(p=>({x:p[0],y:p[1]}))), how:"picked"}; }
+  else { const longest=s.lines.reduce((a,b)=>b.length>a.length?b:a); m={kind:"polyline", sheet_id:S.sid, points:longest.map(p=>({x:p[0],y:p[1]})), how:"picked"}; }
+  await api("/api/measure/add",{id, measurement:m}); S.sel=null; await refresh(); selectElement(id);
+}
+async function saveShape(intoId){
+  const p=S.pending; const role=$("#prole").value; const written=$("#pwritten")?.value.trim()||null;
+  const m={kind:p.tool, sheet_id:S.sid, points:p.pts, holes:p.holes||[], role, how:p.how||"drawn", written_mm:written};
+  if (intoId){ await api("/api/measure/add",{id:intoId, measurement:m}); S.pending=null; S.lastArea=null; S.holes=[]; await refresh(); selectElement(intoId); }
+  else { const d=readNewElement("s", p.sug); const r=await api("/api/element/create",{...d, measurement:m}); const more=await saveShapes(d.name, d, m); if(more) toast(`Made ${more+1} elements: ${d.name} and ${more} similar shape${more>1?"s":""}.`, true); S.pending=null; S.lastArea=null; S.holes=[]; await refresh(); selectElement(r.id); }
+  if (S.tool==="hole") setTool("area");
+}
+// ---------------- measure it for me (F5) ----------------
+let traceTimer=null, traceSeq=0;
+function hoverTrace(p){
+  clearTimeout(traceTimer); const seq=++traceSeq;
+  traceTimer=setTimeout(async()=>{
+    if (S.pending) return;
+    const t0=performance.now(); const r=await api("/api/trace",{sid:S.sid,x:p.x,y:p.y,key:$("#tracekey").value}).catch(()=>null);
+    if (seq!==traceSeq || S.tool!=="trace") return;
+    S.hoverTrace=r; S.traceMs=Math.round(performance.now()-t0);
+    $("#snapinfo").textContent = r ? (r.ok ? `outline found (${S.traceMs} ms)` : r.why) : "";
+    drawOverlay();
+  }, 60);
+}
+async function takeTrace(p){
+  if (S.pending) return;
+  const r=await api("/api/trace",{sid:S.sid,x:p.x,y:p.y,key:$("#tracekey").value});
+  if (!r.ok){ S.hoverTrace=r; drawOverlay(); toast("QTM can't find a closed outline here: "+r.why+". Draw it with Area instead, or pick other lines."); return; }
+  const g=r.rings[0];
+  S.pending={kind:"shape", tool:"area", how:"traced", pts:g.outer.map(q=>({x:q[0],y:q[1]})), holes:g.holes.map(h=>h.map(q=>({x:q[0],y:q[1]}))), rings:r.rings, closed_gaps:r.closed_gaps, key:$("#tracekey").value};
+  S.hoverTrace=null; S.shapes=null; S.tab="element"; renderTabs(); renderPanel(); drawOverlay();
+}
+async function loadStyles(){
+  const r=await api("/api/styles",{sid:S.sid}).catch(()=>null); if(!r) return;
+  $("#tracekey").innerHTML = r.styles.map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join("");
+}
+async function findShapes(){
+  const p=S.pending; const r=await api("/api/similar_shapes",{sid:S.sid, rings:p.rings, key:p.key});
+  S.shapes=r.shapes.map(x=>({...x, tick:!x.same})); S.shapesLeft=r.left_out; renderPanel(); drawOverlay();
+}
+function shapesBox(){
+  if (!S.shapes) return "";
+  const others=S.shapes.map((x,i)=>({...x,i})).filter(x=>!x.same);
+  const lo=Object.entries(S.shapesLeft||{}).map(([k,v])=>`${v} ${k}`).join(", ");
+  const left=lo?`<div class="src">Left out: ${esc(lo)}.</div>`:"";
+  if (!others.length) return `<div class="muted">No other shape of the same size on this sheet.</div>`+left;
+  return `<div class="muted">${others.length} more shape${others.length>1?"s":""} of the same size (numbered on the drawing). Untick any that are not the same element type.</div>${left}`+
+    others.map(x=>`<label style="display:inline-block;margin:2px 8px 2px 0"><input type="checkbox" ${x.tick?"checked":""} onchange="S.shapes[${x.i}].tick=this.checked;drawOverlay();renderPanelKeep()"> ${x.i+1}</label>`).join("");
+}
+async function splitCore(owners){
+  const s=S.sel; const at=s.at;
+  try{ const r=await api("/api/core/split",{sid:S.sid,x:at[0],y:at[1],owners:owners||S.split?.owners});
+    const names=S.split?.names||{}; r.walls.forEach(w=>{ if(!names[w.face]) names[w.face]=w.name; });
+    S.split={...r, at, names, level:S.split?.level??(s.sug?.level?.value||""), height:S.split?.height||"", grade:S.split?.grade||""};
+  }catch(err){ return; }
+  renderPanel(); drawOverlay();
+}
+function splitView(){
+  const sp=S.split, cols={top:"#d62728",bottom:"#1f77b4",left:"#2ca02c",right:"#9467bd"};
+  const corner=(k)=>{ const [a,b]=k.split("-"); return `<div class="row"><label>${k} corner</label><select onchange="S.split.owners['${k}']=this.value;splitCore(S.split.owners)"><option value="${a}" ${sp.owners[k]===a?"selected":""}>${esc(sp.names[a])} owns it</option><option value="${b}" ${sp.owners[k]===b?"selected":""}>${esc(sp.names[b])} owns it</option></select></div>`; };
+  return `<h3>Split the core into walls</h3>
+   <div class="box">Shaft inside ${fmt(sp.inner_mm[0],0)} × ${fmt(sp.inner_mm[1],0)} mm. Each corner belongs to one wall, so nothing is counted twice.
+   <table><tr><th>Wall</th><th>Name</th><th class="num">Length mm</th><th class="num">Thick mm</th><th class="num">Plan m²</th></tr>
+   ${sp.walls.map(w=>`<tr><td><span class="sw" style="background:${cols[w.face]};display:inline-block;width:10px;height:10px"></span> ${w.face}</td><td><input style="width:70px" value="${esc(sp.names[w.face])}" onchange="S.split.names['${w.face}']=this.value;drawOverlay();renderPanelKeepSplit()"></td><td class="num">${fmt(w.length_mm,0)}</td><td class="num">${fmt(w.thickness_mm,0)}</td><td class="num">${fmt(w.area_m2+sp.pieces.filter(p=>p.face===w.face).reduce((a,p)=>a+p.area_m2,0),4)}</td></tr>
+     ${sp.pieces.filter(p=>p.face===w.face).map(p=>`<tr><td></td><td colspan="2" class="src">+ tail/extension ${fmt(p.length_mm,0)} mm (dashed)</td><td class="num src">${fmt(p.thickness_mm,0)}</td><td class="num src">${fmt(p.area_m2,4)}</td></tr>`).join("")}`).join("")}
+   </table>
+   <div class="src">${sp.closes?"✓":"✗"} the walls add up to the whole fill: ${fmt(sp.sum_m2,4)} m² vs ${fmt(sp.region_m2,4)} m²</div></div>
+   <div class="box"><b>Corners</b>${["top-left","top-right","bottom-left","bottom-right"].map(corner).join("")}</div>
+   <div class="box"><b>For every wall</b>
+     <div class="row"><label>Level</label><input id="splevel" value="${esc(sp.level)}"></div>
+     <div class="row"><label>Height (m)</label><input id="spheight" value="${esc(sp.height)}" placeholder="floor to floor, or leave for later"></div>
+     <div class="row"><label>Grade</label><input id="spgrade" value="${esc(sp.grade)}" placeholder="e.g. 40 MPa"></div>
+     <div class="src">Thickness comes from the fill (Provisional until you accept it).</div></div>
+   <div class="row"><button class="primary" onclick="makeWalls()">Make ${sp.walls.length} walls</button><button onclick="S.split=null;renderPanel();drawOverlay()">Cancel</button></div>`;
+}
+window.renderPanelKeepSplit=()=>{ keepSplit(); renderPanel(); };
+function keepSplit(){ if(!$("#splevel")) return; S.split.level=$("#splevel").value; S.split.height=$("#spheight").value; S.split.grade=$("#spgrade").value; }
+async function makeWalls(){
+  keepSplit(); const sp=S.split;
+  const fields={}; if(sp.height) fields.height_m=sp.height; if(sp.grade) fields.grade=sp.grade;
+  const r=await api("/api/core/make",{sid:sp.sid,x:sp.at[0],y:sp.at[1],owners:sp.owners,names:sp.names,level:sp.level,fields,
+    groups:S.state.groups.filter(g=>g.kind==="package").map(g=>g.id)});
+  toast(`Made ${r.ids.length} walls. Check each one's thickness, then confirm.`, true);
+  S.split=null; S.sel=null; await refresh(); S.tab="list"; renderTabs(); renderPanel();
+}
+function startReshape(eid,mid){
+  const e=S.state.elements.find(x=>x.id===eid), m=e.measurements.find(x=>x.id===mid);
+  if (m.sheet_id!==S.sid) showMeasurement(eid,mid);
+  S.reshape={mid, points:m.points.map(p=>({x:p.x,y:p.y})), holes:m.holes, closed:m.kind==="area"}; renderPanel(); drawOverlay();
+  toast("Drag the white squares to move the corners, then press Save the new shape.", true);
+}
+async function saveReshape(){ const r=S.reshape; await api("/api/measure/points",{id:r.mid, points:r.points, holes:r.holes}); S.reshape=null; await refresh(); toast("Reshaped and measured again. Confirm the element again.", true); }
+
+async function saveShapes(name, d, m){ // the ticked similar shapes, one element each
+  const extra=(S.shapes||[]).filter(x=>x.tick&&!x.same); let n=1;
+  for (const sh of extra){ const g=sh.rings[0]; n++;
+    await api("/api/element/create",{...d, name:`${name} (${n})`, measurement:{...m, points:g.outer.map(q=>({x:q[0],y:q[1]})), holes:g.holes.map(h=>h.map(q=>({x:q[0],y:q[1]})))}}); }
+  S.shapes=null; return extra.length;
+}
+function cancelPending(){ S.shapes=null; S.pending=null; S.pts=[]; S.holes=[]; if(S.tool==="hole") setTool("area"); renderPanel(); drawOverlay(); }
+async function saveScale(){
+  const p=S.pending.pts; const r=await api("/api/scale/check",{sid:S.sid, written_mm:$("#wmm").value, p1:[p[0].x,p[0].y], p2:[p[1].x,p[1].y], note:$("#wnote").value});
+  toast(`Scale of ${S.sheet.number}: ${r.status}. ${r.note}`, r.status!=="Unresolved"); if (r.problems.length) toast(r.problems.join(" "));
+  S.pending=null; await loadSheets(); S.sheet=S.sheets.find(s=>s.id===S.sid); await refresh();
+}
+async function removeCheck(sid,i){ const r=await api("/api/scale/remove",{sid,index:i}); toast(`Removed the check ${r.removed}. Scale now ${r.status}.`, true); await loadSheets(); S.sheet=S.sheets.find(s=>s.id===S.sid); showScale(sid); refresh(); }
+const cur = () => S.state.elements.find(e=>e.id===S.elementId);
+async function upd(k,v){ await api("/api/element/update",{id:S.elementId,[k]:v}); refresh(); }
+async function setField(k,v){ await api("/api/element/field",{id:S.elementId,key:k,value:v}); refresh(); }
+async function acceptField(k){ await api("/api/element/accept",{id:S.elementId,key:k}); refresh(); }
+async function confirmEl(y){ await api("/api/element/confirm",{id:S.elementId,yes:y}); refresh(); }
+async function delElement(){ const e=cur(); await api("/api/element/delete",{id:e.id}); toast(`${e.name} deleted (Undo brings it back)`, true); S.elementId=null; refresh(); }
+async function delMeasurement(id){ await api("/api/measure/delete",{id}); refresh(); }
+async function conflict(id,use){ await api("/api/conflict",{id,use}); refresh(); }
+async function subChange(sel,type){
+  if (sel.value==="__new"){ const n=prompt(`New sub-type of ${type}:`); if(!n){ renderPanel(); return; } await api("/api/subtype",{type,name:n}); await api("/api/element/update",{id:S.elementId,subtype:n}); }
+  else await api("/api/element/update",{id:S.elementId,subtype:sel.value});
+  refresh();
+}
+async function newSubField(type,sub){ const l=prompt(`New field for every “${sub}” (e.g. drop depth):`); if(!l) return; const u=prompt("Unit (mm, m, or leave empty):","mm")||""; await api("/api/subtype/field",{type,subtype:sub,label:l,unit:u}); refresh(); }
+async function typedOpening(id){ const w=prompt("Opening width (m):","1.2"); if(!w) return; const h=prompt("Opening height (m):","2.2"); if(!h) return; const n=prompt("How many:","1")||"1"; const l=prompt("Label (e.g. door D1):","door")||"";
+  await api("/api/measure/add",{id, measurement:{kind:"typed",role:"opening",w_m:w,h_m:h,number:n,label:l}}); refresh(); }
+async function typedLength(id){ const w=prompt("Length (m):"); if(!w) return; await api("/api/measure/add",{id, measurement:{kind:"typed",role:"length",w_m:w,label:"typed"}}); refresh(); }
+function startPourBreak(eid, mid, pours){
+  const e=S.state.elements.find(x=>x.id===eid), m=e.measurements.find(x=>x.id===mid);
+  if (m.sheet_id!==S.sid) showMeasurement(eid, mid);
+  setTool("line"); S.tool="polyline"; document.querySelectorAll("#tools [data-tool]").forEach(b=>b.classList.toggle("on", b.dataset.tool==="polyline"));
+  S.pourBreak={eid, mid, pours}; toast(pours?"Click along the pour break from one edge of the slab to the other; double-click or Enter to finish.":"Click a line across the element where one part ends and the next begins (it can cross several times); double-click or Enter to finish.", true);
+}
+async function addBars(id){ const v=x=>$(x).value.trim(); const d={id, bar:v("#bbar"), spacing_mm:v("#bsp"), run_m:v("#brun"), count:v("#bn"), length_m:v("#blen"), length:$("#bh").checked?"height":"", laps:v("#blaps"), cogs:v("#bcogs"), slab_mm:v("#bslab"), label:v("#blabel")};
+  await api("/api/bars/add", d); refresh(); }
+async function delBars(id,i){ await api("/api/bars/delete",{id,index:i}); refresh(); }
+async function boxToGroup(){ const gid=+$("#boxgroup").value; await api("/api/group/elements",{id:gid, elements:S.boxRes.elements.map(e=>e.id), add:true}); toast("Added", true); S.boxRes=null; refresh(); }
+function selectElement(id){ S.elementId=id; _lastEl=id; S.sel=null; S.boxRes=null; S.pending=null; S.tab="element"; renderTabs(); renderPanel(); drawOverlay(); }
+function goElement(id){
+  const e=S.state.elements.find(x=>x.id===id); const m=e.measurements.find(m=>m.sheet_id);
+  selectElement(id);
+  if (m){ const xs=m.points.map(p=>p.x), ys=m.points.map(p=>p.y); openSheet(m.sheet_id, [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]); flash(m.id); }
+  S.tab="element"; renderTabs(); renderPanel();
+}
+function showMeasurement(eid, mid){ const e=S.state.elements.find(x=>x.id===eid); const m=e.measurements.find(x=>x.id===mid); const xs=m.points.map(p=>p.x), ys=m.points.map(p=>p.y); openSheet(m.sheet_id,[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]); flash(mid); }
+function flash(mid){ S.flash=mid; drawOverlay(); setTimeout(()=>{S.flash=null; drawOverlay();}, 2500); }
+
+// ---------------- groups (left) ----------------
+function renderGroups(){
+  const T=g=>{ const t=g.totals; return Object.entries(t).filter(([p,v])=>v.all).map(([p,v])=>`${fmt(v.all,p==="Reo"?1:2)} ${v.unit==="kg"?"kg":v.unit==="m3"?"m³":"m²"}`).join(" · ")||"–"; };
+  $("#groups").innerHTML = S.state.groups.map(g=>`<div class="grp"><span class="sw" style="background:${g.colour}"></span><span class="gn" onclick="groupMenu(${g.id})" title="Click to rename or delete">${esc(g.name)} <span class="muted">(${g.elements.length})</span><div class="gt">${T(g)}</div>${g.kind==="pour"?`<div class="gt" style="${g.problem?"color:#c62828;font-weight:600":""}">pour · ${esc(g.problem||g.grade)}${g.levels?.length?` · ${esc(g.levels.join(", "))}`:""}</div>`:""}</span>
+    ${g.kind!=="package"?`<button style="padding:1px 5px;font-size:10.5px" class="${g.kind==="pour"?"on":""}" title="A pour is one concrete order: one grade" onclick="togglePour(${g.id},'${g.kind}')">pour</button>`:""}
+    <button style="padding:1px 6px" class="${S.filterGroup===g.id?"on":""}" title="Show only this group" onclick="filterGroup(${g.id})">👁</button></div>`).join("");
+}
+async function togglePour(id,kind){ await api("/api/group/kind",{id, kind: kind==="pour"?"custom":"pour"}); refresh(); }
+function filterGroup(id){ S.filterGroup = S.filterGroup===id?null:id; renderGroups(); drawOverlay(); }
+async function groupMenu(id){
+  const g=S.state.groups.find(x=>x.id===id);
+  if (g.kind==="package"){ filterGroup(id); return; }
+  const n=prompt(`Rename “${g.name}” (or type DELETE to remove the group):`, g.name); if(!n||n===g.name) return;
+  if (n==="DELETE") await api("/api/group/delete",{id}); else await api("/api/group/rename",{id,name:n}); refresh();
+}
+$("#newgroup").onclick = async ()=>{ const n=prompt("Name of the new group (e.g. Pour L2 east):"); if(!n) return; await api("/api/group/add",{name:n}); refresh(); };
+
+// ---------------- top bar ----------------
+async function undo(){ const r=await api("/api/undo",{}); if(r.undone) toast("Undone: "+r.undone, true); refresh(); }
+async function redo(){ const r=await api("/api/redo",{}); if(r.redone) toast("Redone: "+r.redone, true); refresh(); }
+$("#undo").onclick=undo; $("#redo").onclick=redo;
+$("#export").onclick=()=>{ window.location="/api/export.xlsx"; };
+function renderTop(){
+  const st=S.state; $("#undo").disabled=!st.undo.undo; $("#redo").disabled=!st.undo.redo;
+  $("#undo").title = st.undo.undo ? "Undo: "+st.undo.undo : "Nothing to undo"; $("#redo").title = st.undo.redo ? "Redo: "+st.undo.redo : "Nothing to redo";
+  const T=st.totals;
+  $("#totals").innerHTML = `<span><i>Concrete</i> ${fmt(T.Pour.Verified)} m³ verified · ${fmt(T.Pour.Provisional)} prov. · ${fmt(T.Pour.Unresolved)} unres.</span><span><i>Formwork</i> ${fmt(T.Form.Verified,2)} m² verified · ${fmt(T.Form.Provisional,2)} prov.</span>`;
+  $("#qcount").textContent = st.questions ? `(${st.questions})` : "";
+}
+async function refresh(){
+  S.state = await api("/api/state");
+  if ($("#findtype").options.length<2) $("#findtype").innerHTML='<option value="">… pick a type</option>'+["wall","column","slab","beam","band beam","pile","pile cap","footing","pad","strip footing","stair"].map(t=>`<option value="${t}">${t}s</option>`).join("");
+  renderTop(); renderGroups(); renderPanel(); drawOverlay();
+}
+async function startSuggest(){ // pre-fill the new-element form from what is written near a selection
+  if (S.sel && S.sel.what!=="text" && !S.sel.sug){ S.sel.sug = await api("/api/suggest",{sid:S.sid,bbox:S.sel.bbox,at:S.sel.at,rings:S.sel.rings}); renderPanel(); }
+  if (S.pending?.kind==="shape" && !S.pending.sug){ const xs=S.pending.pts.map(p=>p.x), ys=S.pending.pts.map(p=>p.y);
+    S.pending.sug = await api("/api/suggest",{sid:S.sid,bbox:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
+      rings: S.pending.tool==="area" ? [{outer:S.pending.pts.map(p=>[p.x,p.y]), holes:(S.pending.holes||[]).map(h=>h.map(p=>[p.x,p.y]))}] : null}); renderPanel(); }
+}
+const _rp = renderPanel; renderPanel = function(){ _rp(); startSuggest(); };
+setTool("select"); refresh(); loadSheets();
+</script>
+</body>
+</html>

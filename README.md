@@ -146,3 +146,31 @@ agree make the sheet's scale Verified (stored like `qtm check-dim`). Python meas
 shape again from its points (qtm/takeoff_measure.py). A measurement can be used as the value of an
 input: it is saved as an answer with the sheet, revision and points, and a newer answer replaces a
 correction saved earlier with a step. Measurements are kept in work/measurements.json.
+
+
+## Phase 1 workbench: take off any element on any sheet
+
+```bash
+qtm --db casula.sqlite workbench --drawings /folder/with/pdfs --work work
+```
+
+On the Mac, double-click `mac/Start QTM workbench.command`. It opens http://127.0.0.1:8766.
+
+- Sheets: every sheet of every set, searchable, with a scale badge (Verified / Provisional / Unresolved).
+  Click the badge to see the checks; **Check scale** adds a written dimension; a wrong check can be removed.
+- Select: click a fill (the whole fill, joined from its touching pieces; Alt+click for one piece), a line or a
+  text. Drag a box to select an area. **Select similar** picks everything drawn the same way, leaving out legend
+  samples and the title block.
+- Name and type: QTM proposes the mark (CW1), type, level (from the sheet title) and wall thickness (from the
+  fill's width), all Provisional until accepted. Sub-types and their own fields can be added at any time and are
+  kept for the next job (`work/library.json`).
+- Measure: line, polyline with arcs (Alt+click a point on the curve), area with cut-outs, count (a second click
+  on the same item is refused). Snapping skips the letters of tags; Shift locks 0/90°; type a length in mm and
+  Enter while drawing. A line can carry the written dimension it should match; a disagreement is a question.
+- Groups: Form, Reo and Pour plus your own; an element can be in several; show one group only on the drawing.
+- List: every element with its quantities, status and source sheet/revision, subtotals by level, type, grade,
+  zone or status. Click a row to open its sheet on it.
+- Every change is saved at once in `work/workbench_job.sqlite`, can be undone and redone, and is logged
+  (History tab; the corrections log downloads as CSV). The drawings are only read.
+- Export to Excel: BOQ in the Casula bill layout (Verified quantities only in the Quantity column, live
+  formulas on the Detail tab), Reo Detail, Detail, a tab per group, Questions and Rules.

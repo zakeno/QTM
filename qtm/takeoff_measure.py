@@ -141,6 +141,13 @@ def measure(kind: str, sheet: str, revision, points: list, holes: list, mm_per_p
     return m
 
 
+def _bezier(pts, n: int):
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = pts
+    return [((1 - t) ** 3 * x0 + 3 * (1 - t) ** 2 * t * x1 + 3 * (1 - t) * t * t * x2 + t ** 3 * x3,
+             (1 - t) ** 3 * y0 + 3 * (1 - t) ** 2 * t * y1 + 3 * (1 - t) * t * t * y2 + t ** 3 * y3)
+            for t in (k / n for k in range(n + 1))]
+
+
 class Snapper:
     """Nearest drawing corner, or else the nearest point on a drawn edge, for snapping clicks."""
 
@@ -171,8 +178,15 @@ class Snapper:
                 continue
             for it in p.items:
                 pts = list(it.points)
-                if it.op == "c":              # bezier: its two ends and the chord
-                    pts = [pts[0], pts[-1]]
+                if it.op == "c":              # bezier: corners at its two ends, edges along the curve itself
+                    ends = [pts[0], pts[-1]]
+                    for q in ends:
+                        self._add(self.corners, q, q)
+                    curve = _bezier(pts, 24)
+                    for a, b in zip(curve, curve[1:]):
+                        if a != b:
+                            self._add_edge(a, b)
+                    continue
                 ring = pts + pts[:1] if it.op in ("re", "qu") else pts
                 for q in pts:
                     self._add(self.corners, q, q)
